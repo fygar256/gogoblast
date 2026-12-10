@@ -1,0 +1,856 @@
+"""GOGOBLAST - arrow extraction puzzle.
+
+Rule: Each arrow's head points out of the tangle in one of 4 directions.
+Click an arrowhead whose path to the board edge is clear to pull that
+arrow out, sliding along its own line. Clear every arrow to win the level.
+"""
+
+import math
+import random
+import sys
+import pygame
+
+# ---------------------------------------------------------------- config --
+WINDOW_W, WINDOW_H = 1000, 760
+TOP_BAR = 90
+MARGIN = 20
+FPS = 60
+
+COLOR_BG = (236, 241, 253)
+COLOR_PANEL = (221, 229, 247)
+COLOR_ARROW = (15, 15, 20)
+COLOR_SPOT = (60, 180, 90)
+COLOR_HEART = (225, 55, 75)
+COLOR_HEART_LOST = (195, 200, 215)
+COLOR_TEXT = (30, 34, 45)
+COLOR_SUBTEXT = (90, 98, 120)
+
+REMOVE_DURATION = 0.35
+CELL_PX = 32       # on-screen cell size; the board grows visibly with the level
+MAX_SIDE = 18      # largest square board (fits the window at CELL_PX)
+MAX_HEARTS = 5     # wrong clicks allowed per level
+FINAL_LEVEL = 20   # clearing this level wins the game
+
+
+# ---------------------------------------------------------------- model ---
+class Arrow:
+    def __init__(self, idx, cells, direction):
+        self.idx = idx
+        self.cells = cells  # list of (col, row), tail -> head
+        self.cells_set = set(cells)
+        self.direction = direction  # (dx, dy)
+        self.removed = False
+        self.removing = False
+        self.remove_t = 0.0
+        self.extractable = False
+        self.shake_t = 0.0
+
+    @property
+    def head(self):
+        return self.cells[-1]
+
+
+DIR4 = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+
+
+def _ring_cells(cols, rows, r):
+    """Cells forming the concentric ring at depth `r` (0 = outermost),
+    ordered as a walk around the ring. Degenerates to a single row/column
+    (or a single cell) once the ring collapses near the board's center."""
+    left, right = r, cols - 1 - r
+    top, bottom = r, rows - 1 - r
+    if left > right or top > bottom:
+        return []
+    if top == bottom:
+        return [(c, top) for c in range(left, right + 1)]
+    if left == right:
+        return [(left, rr) for rr in range(top, bottom + 1)]
+    cells = []
+    for c in range(left, right + 1):
+        cells.append((c, top))
+    for rr in range(top + 1, bottom + 1):
+        cells.append((right, rr))
+    for c in range(right - 1, left - 1, -1):
+        cells.append((c, bottom))
+    for rr in range(bottom - 1, top, -1):
+        cells.append((left, rr))
+    return cells
+
+
+def _winding(cells):
+    """How far a path curls around, in quarter turns: the largest net turn
+    in one rotational sense over any stretch of the path (so a C shape still
+    counts even if its shaft then bends the other way). >= 2 is a U shape,
+    >= 3 wraps around."""
+    steps = [(b[0] - a[0], b[1] - a[1]) for a, b in zip(cells, cells[1:])]
+    total = lo = hi = 0
+    for (x1, y1), (x2, y2) in zip(steps, steps[1:]):
+        total += x1 * y2 - y1 * x2
+        lo, hi = min(lo, total), max(hi, total)
+    return hi - lo
+
+
+def _cut_run(run, rng, min_chunk, max_chunk, wrap_prob=0.0):
+    if len(run) < min_chunk:
+        return [run]
+    chunks = []
+    i, n = 0, len(run)
+    while i < n:
+        remaining = n - i
+        if rng.random() < wrap_prob and remaining > max_chunk:
+            # an occasional long piece that runs around the ring's corners,
+            # giving a C-shaped arrow that wraps around the inner rings
+            take = rng.randint(max_chunk, max(max_chunk, remaining * 2 // 3))
+        else:
+            take = min(rng.randint(min_chunk, max_chunk), remaining)
+        if 0 < remaining - take < min_chunk:
+            take = remaining
+        chunks.append(run[i:i + take])
+        i += take
+    return chunks
+
+
+def _ring_corners(cols, rows, r):
+    left, right, top, bottom = r, cols - 1 - r, r, rows - 1 - r
+    return {(left, top), (right, top), (right, bottom), (left, bottom)}
+
+
+def _fill_board(cols, rows, rng, min_chunk, max_chunk, wrap_prob=0.0):
+    """Tile the whole board as concentric rings, each cut into chunks whose
+    heads point along the ring (so the last segment is the shaft).
+
+    A head's exit is a straight line along its ring's side and then on
+    through the outer rings, so every arrow only ever waits on arrows
+    further along its own ring or on outer rings. Each ring is walked in a
+    random direction and cut so that one chunk ends exactly on a corner,
+    pointing straight out of the ring; that breaks the only possible
+    waiting loop (all the way round a ring), so the board is always
+    clearable from the outside in. On a full board the only arrows free at
+    the start are outer-ring chunks ending on a board corner -- usually
+    just one or two."""
+    arrows = []
+    carry = []  # a ring too small to cut (the lone center cell of an odd board)
+    for r in range(min(cols, rows) // 2, -1, -1):
+        ring = _ring_cells(cols, rows, r)
+        if not ring:
+            continue
+        if len(ring) < min_chunk:
+            carry = ring
+            continue
+        if rng.random() < 0.5:
+            ring = ring[::-1]
+        if r < cols - 1 - r and r < rows - 1 - r:
+            corners = _ring_corners(cols, rows, r)
+            k = rng.choice([i for i, c in enumerate(ring) if c in corners])
+            ring = ring[k + 1:] + ring[:k + 1]  # the walk ends exactly on that corner
+        if carry:
+            # the walk now starts on the cell right after a corner, which on
+            # the 3x3 ring around an odd board's center touches that center
+            (cx, cy), (fx, fy) = carry[-1], ring[0]
+            if abs(cx - fx) + abs(cy - fy) != 1:
+                return None
+            ring = carry + ring
+            carry = []
+        for chunk in _cut_run(ring, rng, min_chunk, max_chunk, wrap_prob):
+            (px, py), (hx, hy) = chunk[-2], chunk[-1]
+            arrows.append(Arrow(len(arrows), chunk, (hx - px, hy - py)))
+    if carry:
+        return None
+    return arrows
+
+
+def _is_valid_board(cols, rows, arrows):
+    seen = set()
+    for a in arrows:
+        if len(a.cells) < 2 or len(a.cells_set) != len(a.cells):
+            return False
+        for (x1, y1), (x2, y2) in zip(a.cells, a.cells[1:]):
+            if abs(x1 - x2) + abs(y1 - y2) != 1:
+                return False
+        (px, py), (hx, hy) = a.cells[-2], a.cells[-1]
+        if (hx - px, hy - py) != a.direction:
+            return False
+        if seen & a.cells_set:
+            return False
+        seen |= a.cells_set
+    return len(seen) == cols * rows and _is_fully_solvable(cols, rows, arrows)
+
+
+def _merge_arrows(cols, rows, arrows, rng, max_len, attempts, wrap_bias=0.0,
+                  wrap_len_bonus=0):
+    """Grow long, winding arrows by joining neighbours: when arrow A's tail
+    touches either end of arrow B, B is spliced in front of A (A keeps its
+    head, direction and shaft; B's head becomes ordinary body). A join is
+    kept only if the board can still be fully cleared, since a merged arrow
+    can tie together dependencies that used to be resolvable separately.
+
+    A join may exceed max_len by up to wrap_len_bonus cells, but only when
+    it makes the arrow wrap around further (>= 270 degrees) -- that lets
+    spirals form without turning every arrow into a long one."""
+    owner = {c: a for a in arrows for c in a.cells}
+    for _ in range(attempts):
+        a = rng.choice(arrows)
+        tx, ty = a.cells[0]
+        options = []
+        for dx, dy in DIR4:
+            b = owner.get((tx + dx, ty + dy))
+            if b is None or b is a or len(a.cells) + len(b.cells) > max_len + wrap_len_bonus:
+                continue
+            if b.cells[-1] == (tx + dx, ty + dy):
+                joined = b.cells + a.cells
+            elif b.cells[0] == (tx + dx, ty + dy):
+                joined = b.cells[::-1] + a.cells
+            else:
+                continue
+            if len(joined) > max_len:
+                w = _winding(joined)
+                if w < 3 or w <= max(_winding(a.cells), _winding(b.cells)):
+                    continue
+            options.append((b, joined))
+        if not options:
+            continue
+        if rng.random() < wrap_bias:
+            # favour the join that curls the arrow around the most
+            b, joined = max(options, key=lambda o: _winding(o[1]))
+        else:
+            b, joined = rng.choice(options)
+        old_cells = a.cells
+        a.cells, a.cells_set = joined, set(joined)
+        arrows.remove(b)
+        if _is_fully_solvable(cols, rows, arrows):
+            for c in b.cells:
+                owner[c] = a
+        else:
+            a.cells, a.cells_set = old_cells, set(old_cells)
+            arrows.append(b)
+    return arrows
+
+
+def _grow_spirals(cols, rows, arrows, max_len):
+    """Targeted pass after random joining: take arrows that already curl
+    (U shape or more) and keep splicing a tail neighbour onto them as long
+    as that makes them wrap around further, turning C shapes into spirals.
+    Each join is kept only if the board stays fully clearable."""
+    owner = {c: a for a in arrows for c in a.cells}
+    improved = True
+    while improved:
+        improved = False
+        for a in sorted(arrows, key=lambda x: -_winding(x.cells)):
+            if a not in arrows:
+                continue
+            wa = _winding(a.cells)
+            if wa < 2:
+                continue
+            tx, ty = a.cells[0]
+            options = []
+            for dx, dy in DIR4:
+                b = owner.get((tx + dx, ty + dy))
+                if b is None or b is a or len(a.cells) + len(b.cells) > max_len:
+                    continue
+                if b.cells[-1] == (tx + dx, ty + dy):
+                    joined = b.cells + a.cells
+                elif b.cells[0] == (tx + dx, ty + dy):
+                    joined = b.cells[::-1] + a.cells
+                else:
+                    continue
+                if _winding(joined) > wa:
+                    options.append((b, joined))
+            for b, joined in sorted(options, key=lambda o: -_winding(o[1])):
+                old_cells = a.cells
+                a.cells, a.cells_set = joined, set(joined)
+                arrows.remove(b)
+                if _is_fully_solvable(cols, rows, arrows):
+                    for c in b.cells:
+                        owner[c] = a
+                    improved = True
+                    break
+                a.cells, a.cells_set = old_cells, set(old_cells)
+                arrows.append(b)
+    return arrows
+
+
+def _split_arrows(cols, rows, arrows, rng, frac):
+    """Make short arrows by snipping a 2-4 cell piece off the tail of arrows
+    that don't wrap around (spirals are left intact). The piece becomes its
+    own arrow pointing along its last segment, so it has a shaft by
+    construction; the rest keeps the original head and shaft. A split is
+    kept only if the board can still be fully cleared."""
+    for a in list(arrows):
+        if len(a.cells) < 6 or _winding(a.cells) >= 3 or rng.random() >= frac:
+            continue
+        k = rng.randint(2, min(4, len(a.cells) - 2))
+        piece, rest = a.cells[:k], a.cells[k:]
+        (px, py), (hx, hy) = piece[-2], piece[-1]
+        short = Arrow(len(arrows), piece, (hx - px, hy - py))
+        old_cells = a.cells
+        a.cells, a.cells_set = rest, set(rest)
+        arrows.append(short)
+        if not _is_fully_solvable(cols, rows, arrows):
+            arrows.remove(short)
+            a.cells, a.cells_set = old_cells, set(old_cells)
+    return arrows
+
+
+def _free_arrows(cols, rows, arrows):
+    """Arrows whose exit is already clear. On a fully packed board these
+    are exactly the ones sitting on the edge and pointing straight out."""
+    occ = set().union(*(a.cells_set for a in arrows))
+    free = []
+    for a in arrows:
+        x, y = a.head
+        dx, dy = a.direction
+        x += dx
+        y += dy
+        while 0 <= x < cols and 0 <= y < rows and (x, y) not in occ:
+            x += dx
+            y += dy
+        if not (0 <= x < cols and 0 <= y < rows):
+            free.append(a)
+    return free
+
+
+def _reduce_free(cols, rows, arrows, rng, keep, max_len=60):
+    """Cut down the arrows that point straight off the board at the start,
+    until only `keep` remain (or nothing more can be done). Each one is
+    either spliced into a neighbour whose tail touches one of its ends (the
+    neighbour's head is kept, so this head disappears into a body), or
+    flipped so its old tail becomes the head (its last segment is then the
+    new shaft). A change is kept only if the board stays fully clearable
+    and the number of straight-out arrows actually drops."""
+    owner = {c: a for a in arrows for c in a.cells}
+    while True:
+        free = _free_arrows(cols, rows, arrows)
+        if len(free) <= keep:
+            return arrows
+        rng.shuffle(free)
+        changed = False
+        for b in free:
+            options = [('flip', b, b.cells[::-1])]
+            hx, hy = b.cells[-1]
+            if len(b.cells) >= 3:
+                for dx, dy in DIR4:
+                    a = owner.get((hx + dx, hy + dy))
+                    if a is not None and a is not b and a.cells[0] == (hx + dx, hy + dy):
+                        options.append(('trim', a, [(hx, hy)] + a.cells))
+            for end, seq in ((b.cells[-1], b.cells), (b.cells[0], b.cells[::-1])):
+                ex, ey = end
+                for dx, dy in DIR4:
+                    a = owner.get((ex + dx, ey + dy))
+                    if (a is None or a is b or a.cells[0] != (ex + dx, ey + dy)
+                            or len(a.cells) + len(b.cells) > max_len):
+                        continue
+                    options.append(('join', a, seq + a.cells))
+            rng.shuffle(options)
+            for kind, a, cells in options:
+                if kind == 'join':
+                    old = a.cells
+                    a.cells, a.cells_set = cells, set(cells)
+                    arrows.remove(b)
+                    if (_is_fully_solvable(cols, rows, arrows)
+                            and len(_free_arrows(cols, rows, arrows)) < len(free)):
+                        for c in b.cells:
+                            owner[c] = a
+                        changed = True
+                        break
+                    a.cells, a.cells_set = old, set(old)
+                    arrows.append(b)
+                elif kind == 'trim':
+                    # hand b's head cell to a's tail; b's new head is the
+                    # cell before it, pointing along b's new last segment
+                    old_a, old_b, old_dir = a.cells, b.cells, b.direction
+                    new_b = b.cells[:-1]
+                    (px, py), (qx, qy) = new_b[-2], new_b[-1]
+                    a.cells, a.cells_set = cells, set(cells)
+                    b.cells, b.cells_set, b.direction = new_b, set(new_b), (qx - px, qy - py)
+                    if (_is_fully_solvable(cols, rows, arrows)
+                            and len(_free_arrows(cols, rows, arrows)) < len(free)):
+                        owner[cells[0]] = a
+                        changed = True
+                        break
+                    a.cells, a.cells_set = old_a, set(old_a)
+                    b.cells, b.cells_set, b.direction = old_b, set(old_b), old_dir
+                else:
+                    old, old_dir = b.cells, b.direction
+                    (px, py), (hx, hy) = cells[-2], cells[-1]
+                    b.cells, b.cells_set, b.direction = cells, set(cells), (hx - px, hy - py)
+                    if (_is_fully_solvable(cols, rows, arrows)
+                            and len(_free_arrows(cols, rows, arrows)) < len(free)):
+                        changed = True
+                        break
+                    b.cells, b.cells_set, b.direction = old, set(old), old_dir
+            if changed:
+                break
+        if not changed:
+            return arrows
+
+
+def _dependency_depth(cols, rows, arrows):
+    """Rounds needed to clear the board if every currently-free arrow is
+    pulled at once each round -- roughly how many moves ahead the player
+    has to read. None if the board can't be cleared."""
+    remaining = list(arrows)
+    rounds = 0
+    while remaining:
+        occ = set().union(*(a.cells_set for a in remaining))
+        free = []
+        for a in remaining:
+            x, y = a.head
+            dx, dy = a.direction
+            x += dx
+            y += dy
+            while 0 <= x < cols and 0 <= y < rows and (x, y) not in occ:
+                x += dx
+                y += dy
+            if not (0 <= x < cols and 0 <= y < rows):
+                free.append(a)
+        if not free:
+            return None
+        remaining = [a for a in remaining if a not in free]
+        rounds += 1
+    return rounds
+
+
+def _build_board(cols, rows, rng, max_chunk, max_len, keep_free, max_retries=50):
+    """Ring tiling -> grow spirals -> random winding joins -> grow spirals
+    again -> snip short arrows off the non-wrapping ones -> hide extra heads
+    that point straight off the board. The result mixes short arrows, long
+    winding ones and spirals, and is re-validated."""
+    for _ in range(max_retries):
+        board = _fill_board(cols, rows, rng, 2, max_chunk, wrap_prob=0.7)
+        if board is None:
+            continue
+        board = _grow_spirals(cols, rows, board, max_len=40)
+        board = _merge_arrows(cols, rows, board, rng, max_len, attempts=300,
+                              wrap_bias=1.0, wrap_len_bonus=20)
+        board = _grow_spirals(cols, rows, board, max_len=40)
+        board = _split_arrows(cols, rows, board, rng, frac=0.8)
+        board = _reduce_free(cols, rows, board, rng, keep_free)
+        if _is_valid_board(cols, rows, board):
+            return board
+    return None
+
+
+def generate_level(level_number, rng, candidates=12):
+    """Difficulty ramps with the level: the board grows, and among several
+    generated boards the one whose dependency depth is closest to a
+    level-based target is chosen (depth varies a lot between boards with
+    identical settings, so picking is what makes the curve smooth)."""
+    cols = rows = min(4 + level_number, MAX_SIDE)   # 5x5 at level 1, +1 per level
+    max_chunk = max(3, 6 - level_number // 6)   # shorter chunks -> more turns
+    max_len = min(12 + level_number // 3, 18)   # long, winding arrows
+    target_depth = min(4 + level_number, 14)
+    keep_free = max(1, 4 - level_number // 3)   # arrows that can be pulled at the start
+
+    best, best_gap = None, None
+    for _ in range(candidates):
+        board = _build_board(cols, rows, rng, max_chunk, max_len, keep_free)
+        if board is None:
+            continue
+        gap = abs(_dependency_depth(cols, rows, board) - target_depth)
+        if best is None or gap < best_gap:
+            best, best_gap = board, gap
+        if gap == 0:
+            break
+    if best is None:
+        raise RuntimeError("could not generate a valid board")
+    for new_idx, a in enumerate(best):
+        a.idx = new_idx
+    return cols, rows, best
+
+
+def _is_fully_solvable(cols, rows, arrows):
+    """Greedy-remove simulation used as a safety net to verify a generated
+    board can always be fully cleared. Keyed by object identity, not idx,
+    since idx values go stale while boards are being merged and split."""
+    remaining = {id(a): a for a in arrows if not a.removed}
+    removed = set()
+    progress = True
+    while progress and len(removed) < len(remaining):
+        progress = False
+        occ = set()
+        for k, a in remaining.items():
+            if k not in removed:
+                occ |= a.cells_set
+        for k, a in remaining.items():
+            if k in removed:
+                continue
+            x, y = a.head
+            dx, dy = a.direction
+            x += dx
+            y += dy
+            ok = True
+            while 0 <= x < cols and 0 <= y < rows:
+                if (x, y) in occ:  # includes its own body: a self-pointing arrow is stuck
+                    ok = False
+                    break
+                x += dx
+                y += dy
+            if ok:
+                removed.add(k)
+                progress = True
+    return len(removed) == len(remaining)
+
+
+def _arc_lengths(points):
+    cum = [0.0]
+    for i in range(1, len(points)):
+        dx = points[i][0] - points[i - 1][0]
+        dy = points[i][1] - points[i - 1][1]
+        cum.append(cum[-1] + math.hypot(dx, dy))
+    return cum
+
+
+def _point_at_arc(points, cum, u):
+    if u <= 0:
+        return points[0]
+    if u >= cum[-1]:
+        return points[-1]
+    for i in range(1, len(cum)):
+        if u <= cum[i]:
+            seg = cum[i] - cum[i - 1]
+            t = (u - cum[i - 1]) / seg if seg > 0 else 0.0
+            x = points[i - 1][0] + (points[i][0] - points[i - 1][0]) * t
+            y = points[i - 1][1] + (points[i][1] - points[i - 1][1]) * t
+            return (x, y)
+    return points[-1]
+
+
+# ------------------------------------------------------------------ game --
+class Game:
+    def __init__(self):
+        pygame.init()
+        pygame.display.set_caption("GOGOBLAST")
+        self.screen = pygame.display.set_mode((WINDOW_W, WINDOW_H))
+        self.clock = pygame.time.Clock()
+        self.font_big = pygame.font.SysFont(None, 42)
+        self.font_mid = pygame.font.SysFont(None, 28)
+        self.font_small = pygame.font.SysFont(None, 22)
+        self.rng = random.Random()
+
+        self.level = 1
+        self.score = 0
+        self.cleared_overlay_t = 0.0
+        self.heart_flash_t = 0.0
+        self.start_level(self.level)
+
+    # -- level setup --------------------------------------------------
+    def start_level(self, level_number, keep_hearts=False):
+        self.level = level_number
+        if not keep_hearts:
+            self.hearts = MAX_HEARTS
+            self.level_start_score = self.score
+        self.game_over = False
+        self.won = False
+        self.over_t = 0.0
+        self.cols, self.rows, self.arrows = generate_level(level_number, self.rng)
+        self._layout()
+        self.level_cleared = False
+        self.cleared_overlay_t = 0.0
+        self._refresh_extractable()
+
+    def _layout(self):
+        area_w = WINDOW_W - 2 * MARGIN
+        area_h = WINDOW_H - TOP_BAR - 2 * MARGIN
+        self.cell = min(area_w // self.cols, area_h // self.rows, CELL_PX)
+        grid_w = self.cell * self.cols
+        grid_h = self.cell * self.rows
+        self.ox = MARGIN + (area_w - grid_w) // 2
+        self.oy = TOP_BAR + MARGIN + (area_h - grid_h) // 2
+        self.board_rect = pygame.Rect(self.ox - 10, self.oy - 10, grid_w + 20, grid_h + 20)
+
+    def _remaining_cells(self):
+        cells = set()
+        for a in self.arrows:
+            if not a.removed and not a.removing:
+                cells |= a.cells_set
+        return cells
+
+    def _refresh_extractable(self):
+        remaining = self._remaining_cells()
+        for a in self.arrows:
+            if a.removed or a.removing:
+                continue
+            x, y = a.head
+            dx, dy = a.direction
+            x += dx
+            y += dy
+            ok = True
+            while 0 <= x < self.cols and 0 <= y < self.rows:
+                if (x, y) in remaining:  # its own body blocks it too
+                    ok = False
+                    break
+                x += dx
+                y += dy
+            a.extractable = ok
+
+    def cell_center(self, c, r):
+        return (self.ox + c * self.cell + self.cell / 2,
+                self.oy + r * self.cell + self.cell / 2)
+
+    # -- input ----------------------------------------------------------
+    def handle_click(self, pos):
+        if self.level_cleared or self.game_over:
+            return
+        mx, my = pos
+        if not (self.ox <= mx < self.ox + self.cols * self.cell and
+                self.oy <= my < self.oy + self.rows * self.cell):
+            return
+        c = int((mx - self.ox) // self.cell)
+        r = int((my - self.oy) // self.cell)
+        for a in self.arrows:
+            if a.removed or a.removing:
+                continue
+            if a.head == (c, r):
+                if a.extractable:
+                    a.removing = True
+                    a.remove_t = 0.0
+                else:
+                    a.shake_t = 0.25
+                    self.hearts -= 1
+                    self.heart_flash_t = 0.5
+                    if self.hearts <= 0:
+                        self.game_over = True
+                return
+
+    # -- update -----------------------------------------------------------
+    def update(self, dt):
+        any_finished = False
+        for a in self.arrows:
+            if a.shake_t > 0:
+                a.shake_t = max(0.0, a.shake_t - dt)
+            if a.removing:
+                a.remove_t += dt / REMOVE_DURATION
+                if a.remove_t >= 1.0:
+                    a.removing = False
+                    a.removed = True
+                    any_finished = True
+                    self.score += 100
+
+        if any_finished:
+            self._refresh_extractable()
+
+        if not self.level_cleared and all(a.removed for a in self.arrows):
+            self.level_cleared = True
+            self.score += 500
+            if self.level >= FINAL_LEVEL:
+                self.won = True
+
+        if self.level_cleared:
+            self.cleared_overlay_t += dt
+        if self.game_over:
+            self.over_t += dt
+        if self.heart_flash_t > 0:
+            self.heart_flash_t = max(0.0, self.heart_flash_t - dt)
+
+    def next_level(self):
+        if self.won:
+            self.score = 0  # start a brand-new game
+            self.start_level(1)
+        elif self.level_cleared:
+            self.start_level(self.level + 1)
+
+    def retry(self):
+        """After losing all hearts: same level, fresh board, score rolled
+        back to what it was when the level started."""
+        self.score = self.level_start_score
+        self.start_level(self.level)
+
+    def reshuffle(self):
+        # a new layout doesn't refill hearts, so it can't be used to dodge them
+        if self.game_over:
+            self.retry()
+        else:
+            self.start_level(self.level, keep_hearts=True)
+
+    # -- draw ---------------------------------------------------------
+    def draw_line(self, surface, color, points):
+        width = max(1, int(self.cell * 0.045))
+        if len(points) >= 2:
+            pygame.draw.lines(surface, color, False, points, width)
+        for p in points:
+            pygame.draw.circle(surface, color, (int(p[0]), int(p[1])), width // 2)
+
+    def draw_arrowhead(self, surface, color, head_point, direction):
+        """Triangle stays inside the head's own cell (tip reaches at most
+        the cell boundary) so it never overlaps a neighboring arrow or
+        pokes past the board edge."""
+        hx, hy = head_point
+        dx, dy = direction
+        tip = (hx + dx * self.cell * 0.50, hy + dy * self.cell * 0.50)
+        base = (hx, hy)
+        px, py = -dy, dx
+        half = self.cell * 0.09
+        left = (base[0] + px * half, base[1] + py * half)
+        right = (base[0] - px * half, base[1] - py * half)
+        pygame.draw.polygon(surface, color, [tip, left, right])
+
+    def draw_arrow(self, surface, a, color, points):
+        self.draw_line(surface, color, points)
+        self.draw_arrowhead(surface, color, points[-1], a.direction)
+
+    def _removal_points(self, a):
+        """Points for the still-visible portion of the line, as it is pulled
+        out through the exit, following its own bends (not a straight slide).
+        Keeps every corner vertex inside the visible window so the drawn
+        polyline never cuts a diagonal chord across a bend."""
+        base_points = [self.cell_center(c, r) for c, r in a.cells]
+        dx, dy = a.direction
+        hc, hr = a.head
+        if dx == 1:
+            cells_to_edge = self.cols - 1 - hc
+        elif dx == -1:
+            cells_to_edge = hc
+        elif dy == 1:
+            cells_to_edge = self.rows - 1 - hr
+        else:
+            cells_to_edge = hr
+        exit_len = (cells_to_edge + 1) * self.cell
+        far_point = (base_points[-1][0] + dx * exit_len, base_points[-1][1] + dy * exit_len)
+        virtual_points = base_points + [far_point]
+        cum = _arc_lengths(virtual_points)
+        total_virtual = cum[-1]
+        path_len = cum[len(base_points) - 1]
+        shift = a.remove_t * total_virtual
+
+        u_lo = shift
+        u_hi = min(shift + path_len, total_virtual)
+        if u_lo >= total_virtual or u_lo >= u_hi:
+            return []
+
+        visible = [_point_at_arc(virtual_points, cum, u_lo)]
+        for k in range(1, len(virtual_points) - 1):
+            if u_lo < cum[k] < u_hi:
+                visible.append(virtual_points[k])
+        visible.append(_point_at_arc(virtual_points, cum, u_hi))
+        return visible
+
+    def draw(self):
+        self.screen.fill(COLOR_BG)
+        pygame.draw.rect(self.screen, COLOR_PANEL, self.board_rect, border_radius=14)
+        spot_r = max(2, int(self.cell * 0.1))
+        for r in range(self.rows):
+            for c in range(self.cols):
+                x, y = self.cell_center(c, r)
+                pygame.draw.circle(self.screen, COLOR_SPOT, (int(x), int(y)), spot_r)
+
+        remaining = sum(1 for a in self.arrows if not a.removed)
+        title = self.font_big.render("GOGOBLAST", True, COLOR_TEXT)
+        self.screen.blit(title, (MARGIN, 14))
+        info = self.font_mid.render(
+            f"Level {self.level}/{FINAL_LEVEL}   Score {self.score}   Remaining {remaining}",
+            True, COLOR_SUBTEXT)
+        self.screen.blit(info, (MARGIN, 54))
+        self.draw_hearts()
+
+        for a in self.arrows:
+            if a.removed:
+                continue
+            if a.removing:
+                points = self._removal_points(a)
+                if points:
+                    self.draw_line(self.screen, COLOR_ARROW, points)
+            else:
+                points = [self.cell_center(c, r) for c, r in a.cells]
+                if a.shake_t > 0:
+                    offset = math.sin(a.shake_t * 60) * self.cell * 0.12 * (a.shake_t / 0.25)
+                    perp = (-a.direction[1], a.direction[0])
+                    points = [(x + perp[0] * offset, y + perp[1] * offset) for x, y in points]
+                self.draw_arrow(self.screen, a, COLOR_ARROW, points)
+
+        hint = self.font_small.render(
+            "Click an arrowhead whose path out is clear (a wrong click costs a heart)  |  R: reshuffle  |  Esc: quit",
+            True, COLOR_SUBTEXT)
+        self.screen.blit(hint, (MARGIN, WINDOW_H - 28))
+
+        if self.won:
+            overlay = pygame.Surface((WINDOW_W, WINDOW_H), pygame.SRCALPHA)
+            overlay.fill((10, 40, 25, int(min(200, self.cleared_overlay_t * 400))))
+            self.screen.blit(overlay, (0, 0))
+            msg = self.font_big.render("YOU WIN!", True, (255, 255, 255))
+            sub = self.font_mid.render(
+                f"All {FINAL_LEVEL} levels cleared. Final score {self.score}. "
+                "Click or press SPACE to play again",
+                True, (225, 240, 230))
+            self.screen.blit(msg, msg.get_rect(center=(WINDOW_W // 2, WINDOW_H // 2 - 10)))
+            self.screen.blit(sub, sub.get_rect(center=(WINDOW_W // 2, WINDOW_H // 2 + 30)))
+        elif self.level_cleared:
+            overlay = pygame.Surface((WINDOW_W, WINDOW_H), pygame.SRCALPHA)
+            alpha = int(min(180, self.cleared_overlay_t * 400))
+            overlay.fill((20, 22, 30, alpha))
+            self.screen.blit(overlay, (0, 0))
+            msg = self.font_big.render("LEVEL CLEAR!", True, (255, 255, 255))
+            sub = self.font_mid.render("Click anywhere or press SPACE for next level",
+                                        True, (230, 230, 230))
+            self.screen.blit(msg, msg.get_rect(center=(WINDOW_W // 2, WINDOW_H // 2 - 10)))
+            self.screen.blit(sub, sub.get_rect(center=(WINDOW_W // 2, WINDOW_H // 2 + 30)))
+
+        if self.game_over:
+            overlay = pygame.Surface((WINDOW_W, WINDOW_H), pygame.SRCALPHA)
+            overlay.fill((40, 10, 20, int(min(190, self.over_t * 400))))
+            self.screen.blit(overlay, (0, 0))
+            msg = self.font_big.render("GAME OVER", True, (255, 255, 255))
+            sub = self.font_mid.render(
+                f"Out of hearts. Click anywhere or press SPACE to retry level {self.level}",
+                True, (235, 225, 230))
+            self.screen.blit(msg, msg.get_rect(center=(WINDOW_W // 2, WINDOW_H // 2 - 10)))
+            self.screen.blit(sub, sub.get_rect(center=(WINDOW_W // 2, WINDOW_H // 2 + 30)))
+
+        pygame.display.flip()
+
+    def draw_heart(self, cx, cy, size, color):
+        r = size / 4
+        pygame.draw.circle(self.screen, color, (int(cx - r), int(cy - r / 2)), int(r) + 1)
+        pygame.draw.circle(self.screen, color, (int(cx + r), int(cy - r / 2)), int(r) + 1)
+        pygame.draw.polygon(self.screen, color, [
+            (cx - 2 * r - 1, cy - r / 4), (cx + 2 * r + 1, cy - r / 4), (cx, cy + 2 * r)])
+
+    def draw_hearts(self):
+        size, gap = 28, 10
+        x0 = WINDOW_W - MARGIN - MAX_HEARTS * (size + gap) + gap + size / 2
+        for i in range(MAX_HEARTS):
+            alive = i < self.hearts
+            color = COLOR_HEART if alive else COLOR_HEART_LOST
+            s = size
+            # the heart that was just lost pops briefly
+            if i == self.hearts and self.heart_flash_t > 0:
+                s = size * (1 + 0.6 * self.heart_flash_t)
+                color = COLOR_HEART
+            self.draw_heart(x0 + i * (size + gap), 44, s, color)
+
+    # -- main loop ------------------------------------------------------
+    def run(self):
+        while True:
+            dt = self.clock.tick(FPS) / 1000.0
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT:
+                    pygame.quit()
+                    sys.exit()
+                elif event.type == pygame.KEYDOWN:
+                    if event.key == pygame.K_ESCAPE:
+                        pygame.quit()
+                        sys.exit()
+                    elif event.key == pygame.K_r:
+                        self.reshuffle()
+                    elif event.key == pygame.K_SPACE:
+                        if self.game_over:
+                            self.retry()
+                        else:
+                            self.next_level()
+                elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    if self.game_over:
+                        self.retry()
+                    elif self.level_cleared:
+                        self.next_level()
+                    else:
+                        self.handle_click(event.pos)
+
+            self.update(dt)
+            self.draw()
+
+
+def main():
+    Game().run()
+
+
+if __name__ == "__main__":
+    main()
