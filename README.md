@@ -1,109 +1,112 @@
 # GOGOBLAST
 
-入り組んだ矢印を1本ずつ引き抜いていくパズルゲームです。Python と pygame で動きます。
+[日本語](README_ja.md)
 
-盤面のマスはすべて矢印の線で埋まっています。頭の先に何もない矢印だけが引き抜けます。正しい順番で抜いていき、盤面を空にするとレベルクリアです。
+A puzzle game where you pull tangled arrows out one at a time. Built with Python and pygame.
 
-## 遊び方
+Every cell on the board is covered by an arrow's line. You can only pull out an arrow whose head has nothing in front of it. Pull them out in the right order until the board is empty to clear the level.
 
-- 矢印の**頭**をクリックすると、その矢印を引き抜きます。
-  - 頭の向きにまっすぐ盤面の端まで進路が空いていれば、矢印は自分の線に沿って盤面の外へ抜けていきます。
-  - 進路に他の矢印があると抜けません。自分の胴体が進路にある場合も抜けません。
-- 全部の矢印を抜くとレベルクリアです。
-- 外側の矢印から順番に抜いていくと、内側の矢印の進路が空いていきます。どの矢印から抜くかを読むのがポイントです。
+## How to play
 
-### ハート
+- Click an arrow's **head** to pull it out.
+  - If the path from the head straight to the edge of the board is clear, the arrow slides out along its own line.
+  - If another arrow is in the way, it won't move. The same goes for an arrow whose own body is in its path.
+- Clear the level by pulling out every arrow.
+- Pulling the outer arrows first opens up paths for the inner ones. Working out which arrow to pull next is the puzzle.
 
-- 各レベルはハート5つで始まります(画面右上)。
-- **まだ抜けない矢印の頭をクリックすると、ハートが1つ減ります。**
-  - 抜ける矢印や、矢印の胴体、盤面の外をクリックしても減りません。
-- ハートが0になると **GAME OVER** です。同じレベルを新しい盤面でやり直します。
-  - スコアは、そのレベルを始めたときの値に戻ります。
-- `R` で盤面を作り直してもハートは回復しません。
+### Hearts
 
-### レベルと勝利
+- Each level starts with 5 hearts (top right).
+- **Clicking the head of an arrow that can't move yet costs one heart.**
+  - Clicking an arrow that can move, an arrow's body, or outside the board doesn't cost anything.
+- At 0 hearts it's **GAME OVER**, and you replay the same level on a new board.
+  - Your score goes back to what it was when you started that level.
+- Pressing `R` to regenerate the board doesn't refill your hearts.
 
-- 盤面は正方形で、レベル1の5×5から1レベルごとに1マスずつ大きくなります。レベル14以降は18×18です。
-- レベルが上がるほど矢印の本数が増え、抜く順番の読みが深くなります。
-- **レベル20をクリアするとプレイヤーの勝ちです。** 勝利画面からレベル1の新しいゲームを始められます。
+### Levels and winning
 
-### スコア
+- Boards are square. They start at 5×5 on level 1 and grow by one cell per level, up to 18×18 from level 14 on.
+- Higher levels have more arrows and need you to plan the pulling order further ahead.
+- **Clear level 20 to win.** From the win screen you can start a new game from level 1.
 
-| 内容 | 得点 |
+### Score
+
+| Action | Points |
 |---|---|
-| 矢印を1本抜く | +100 |
-| レベルクリア | +500 |
+| Pull out an arrow | +100 |
+| Clear a level | +500 |
 
-## 操作
+## Controls
 
-| 操作 | 内容 |
+| Input | Action |
 |---|---|
-| 左クリック(矢印の頭) | 矢印を引き抜く |
-| 左クリック / `SPACE`(クリア後) | 次のレベルへ |
-| 左クリック / `SPACE`(GAME OVER 後) | 同じレベルをやり直す |
-| 左クリック / `SPACE`(勝利後) | レベル1から新しいゲーム |
-| `R` | 今のレベルの盤面を作り直す(ハートはそのまま) |
-| `Esc` | 終了 |
+| Left click (on an arrow head) | Pull the arrow out |
+| Left click / `SPACE` (after clearing a level) | Next level |
+| Left click / `SPACE` (after GAME OVER) | Replay the same level |
+| Left click / `SPACE` (after winning) | New game from level 1 |
+| `R` | Regenerate the current board (hearts unchanged) |
+| `Esc` | Quit |
 
-## 必要なもの
+## Requirements
 
 - Python 3
-- pygame 2.5 以上
+- pygame 2.5 or later
 
-## インストールと起動
+## Install and run
 
 ```sh
 pip install -r requirements.txt
 python3 gogoblast.py
 ```
 
-## 盤面の作り方
+## How boards are generated
 
-盤面は毎回ランダムに作られます。どの盤面も、次の条件を満たすことを確かめてから出題しています。
+Every board is generated at random. Before a board is used, it is checked to meet all of the following:
 
-- すべてのマスが矢印で埋まっていて、矢印同士は重ならない
-- どの矢印も、頭の直前に頭と同じ向きの線が1マス以上ある
-- 自分の胴体を指している矢印がない
-- 正しい順番で抜けば必ず全部抜ける
+- Every cell is covered by an arrow, and no two arrows overlap
+- Every arrow has at least one cell of line, pointing the same way as its head, right behind the head
+- No arrow points into its own body
+- Pulling arrows out in the right order always clears the whole board
 
-作る手順は次のとおりです。
+The steps are:
 
-1. **リングに分けて敷き詰める**
-   盤面を外周から内側へ、同心の四角い輪(リング)に分けます。各リングを適当な長さの矢印に区切り、頭はリングに沿った向きにします。各リングで1本は必ず角でぴったり終わるように区切ります。
-   - 矢印の進路は「同じリングの先」か「もっと外側のリング」しか通りません。
-   - そのため、外側から順に抜いていけば必ず全部抜けます。
-   - 最初から抜けるのは、盤面の角に頭がある矢印だけになります。
-2. **回り込んだ矢印を作る**
-   すでにU字以上に曲がっている矢印の尾に、さらに回り込む向きで隣の矢印をつなげます。渦巻き状の長い矢印ができます。
-3. **矢印を連結する**
-   隣り合う矢印同士をつなげて、長く曲がりくねった矢印にします。
-4. **短い矢印を切り出す**
-   回り込んでいない矢印の尾から2〜4マスを切り離して、短い矢印にします。
-5. **最初から抜ける矢印を減らす**
-   盤面の縁で外を向いている矢印を、隣の矢印につなげる・向きを反転する・頭のマスを隣に譲る、のいずれかで内側に隠します。
+1. **Tile the board in rings**
+   Split the board into concentric square rings, from the outer edge inward. Cut each ring into arrows of varying length, with heads pointing along the ring. In every ring, one arrow is cut to end exactly on a corner.
+   - An arrow's path only ever runs through cells further along its own ring or in rings further out.
+   - So pulling from the outside in always clears the board.
+   - At the start, only arrows with their head on a board corner can move.
+2. **Grow wrapping arrows**
+   For arrows that already curve into a U shape or more, join the neighbouring arrow onto the tail when that makes it wrap further. This produces long spirals.
+3. **Join arrows**
+   Join neighbouring arrows into long, winding ones.
+4. **Cut short arrows**
+   Snip 2–4 cells off the tail of arrows that don't wrap around, making short arrows.
+5. **Reduce arrows that can move at the start**
+   Hide the heads of arrows that sit on the edge pointing outward by joining them to a neighbour, flipping them, or handing the head cell to a neighbour.
 
-手順2〜5では、変更のたびに「まだ全部抜けるか」を確かめます。抜けなくなる変更は取り消します。
+In steps 2–5, every change is checked to make sure the board can still be fully cleared. Changes that would make it unsolvable are undone.
 
-最後に、同じ設定で作った候補の盤面をいくつか比べます。「先に抜く必要がある矢印が何段重なっているか(依存の深さ)」がレベルごとの目標に一番近いものを選び、難しさがレベルとともになだらかに上がるようにしています。
+Finally, several candidate boards built with the same settings are compared. "Dependency depth" is how many layers of arrows have to be pulled before a given arrow can move. The candidate whose depth is closest to the target for the level is picked, so difficulty rises smoothly from level to level.
 
-## 設定の変更
+## Configuration
 
-`gogoblast.py` の先頭にある定数で調整できます。
+Adjust the constants at the top of `gogoblast.py`.
 
-| 定数 | 既定値 | 内容 |
+| Constant | Default | Meaning |
 |---|---|---|
-| `CELL_PX` | 32 | 1マスの表示サイズ(ピクセル) |
-| `MAX_SIDE` | 18 | 盤面の最大の一辺(マス) |
-| `MAX_HEARTS` | 5 | 1レベルで許されるミスの回数 |
-| `FINAL_LEVEL` | 20 | このレベルをクリアすると勝ち |
-| `REMOVE_DURATION` | 0.35 | 矢印が抜けるアニメーションの秒数 |
-| `COLOR_ARROW` | 黒 | 矢印の色 |
-| `COLOR_SPOT` | 緑 | マスの中心の点の色 |
-| `COLOR_HEART` | 赤 | ハートの色 |
+| `CELL_PX` | 32 | On-screen size of one cell (pixels) |
+| `MAX_SIDE` | 18 | Largest board side (cells) |
+| `MAX_HEARTS` | 5 | Mistakes allowed per level |
+| `FINAL_LEVEL` | 20 | Clearing this level wins the game |
+| `REMOVE_DURATION` | 0.35 | Seconds for the pull-out animation |
+| `COLOR_ARROW` | black | Arrow color |
+| `COLOR_SPOT` | green | Color of the dot at each cell center |
+| `COLOR_HEART` | red | Heart color |
 
-## ファイル構成
+## Files
 
-| ファイル | 内容 |
+| File | Contents |
 |---|---|
-| `gogoblast.py` | ゲーム本体(盤面生成・描画・操作) |
-| `requirements.txt` | 依存パッケージ |
+| `gogoblast.py` | The game (board generation, drawing, input) |
+| `requirements.txt` | Dependencies |
+| `README_ja.md` | This README in Japanese |
