@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """GOGOBLAST - arrow extraction puzzle.
 
 Rule: Each arrow's head points out of the tangle in one of 4 directions.
@@ -26,10 +27,11 @@ COLOR_TEXT = (30, 34, 45)
 COLOR_SUBTEXT = (90, 98, 120)
 
 REMOVE_DURATION = 0.35
-CELL_PX = 32       # on-screen cell size; the board grows visibly with the level
-MAX_SIDE = 18      # largest square board (fits the window at CELL_PX)
+CELL_PX = 18       # on-screen cell size; the board grows visibly with the level
+MAX_SIDE = 24      # largest square board: keeps growing through level 20
 MAX_HEARTS = 5     # wrong clicks allowed per level
 FINAL_LEVEL = 20   # clearing this level wins the game
+FREE_RATIO = 0.25  # share of arrows that point straight off the board at the start
 
 
 # ---------------------------------------------------------------- model ---
@@ -384,6 +386,137 @@ def _reduce_free(cols, rows, arrows, rng, keep, max_len=60):
             return arrows
 
 
+def _on_edge_outward(cols, rows, head, direction):
+    x, y = head[0] + direction[0], head[1] + direction[1]
+    return not (0 <= x < cols and 0 <= y < rows)
+
+
+def _raise_free(cols, rows, arrows, rng, ratio, min_piece=2, max_piece=4):
+    """Add arrows that point straight off the board until they make up
+    `ratio` of all arrows (or nothing more can be done):
+
+    - flip: an arrow whose tail sits on the edge and steps straight inward
+      is reversed, so its old tail becomes a head pointing straight out.
+      An arrow that is free from the start can always be pulled first, so
+      this never makes the board unsolvable.
+    - split: where an arrow's line runs from an edge cell straight inward,
+      a 2-4 cell piece ending on that edge cell is cut out as a short
+      straight-out arrow; what's left on either side keeps or gets its own
+      head. Kept only if the board stays fully clearable."""
+    def short_of_target():
+        return len(_free_arrows(cols, rows, arrows)) < round(ratio * len(arrows))
+
+    def make(cells):
+        (px, py), (hx, hy) = cells[-2], cells[-1]
+        return Arrow(0, cells, (hx - px, hy - py))
+
+    progress = True
+    while short_of_target() and progress:
+        progress = False
+        free_ids = {id(a) for a in _free_arrows(cols, rows, arrows)}
+        candidates = [a for a in arrows if id(a) not in free_ids]
+        rng.shuffle(candidates)
+
+        for a in candidates:
+            rev = a.cells[::-1]
+            (px, py), (hx, hy) = rev[-2], rev[-1]
+            if _on_edge_outward(cols, rows, (hx, hy), (hx - px, hy - py)):
+                a.cells, a.cells_set, a.direction = rev, set(rev), (hx - px, hy - py)
+                progress = True
+                break
+        if progress:
+            continue
+
+        # extend: an arrow with an end just inside an edge cell grows into
+        # that cell, which becomes a head pointing straight out; the edge
+        # arrow that owned the cell is split around it
+        owner = {c: a for a in arrows for c in a.cells}
+        edge = [(c, r) for c in range(cols) for r in range(rows)
+                if (c in (0, cols - 1)) != (r in (0, rows - 1))]  # edges, no corners
+        rng.shuffle(edge)
+        for e in edge:
+            ex, ey = e
+            inner = ((ex, 1) if ey == 0 else (ex, rows - 2) if ey == rows - 1
+                     else (1, ey) if ex == 0 else (cols - 2, ey))
+            b, c = owner[e], owner.get(inner)
+            if c is None or c is b or id(c) in free_ids:
+                continue
+            if c.cells[-1] == inner:
+                grown = c.cells + [e]
+            elif c.cells[0] == inner:
+                grown = c.cells[::-1] + [e]
+            else:
+                continue
+            k = b.cells.index(e)
+            before, after = b.cells[:k], b.cells[k + 1:]
+            if 0 < len(before) < 2 or 0 < len(after) < 2:
+                continue
+            old_c, old_c_dir = c.cells, c.direction
+            old_b, old_b_dir = b.cells, b.direction
+            c.cells, c.cells_set, c.direction = grown, set(grown), (ex - inner[0], ey - inner[1])
+            extra = None
+            if after:
+                b.cells, b.cells_set = after, set(after)  # keeps its head
+                if before:
+                    extra = make(before)
+                    arrows.append(extra)
+            else:
+                nb = make(before)
+                b.cells, b.cells_set, b.direction = nb.cells, nb.cells_set, nb.direction
+            if _is_fully_solvable(cols, rows, arrows):
+                progress = True
+                break
+            if extra is not None:
+                arrows.remove(extra)
+            b.cells, b.cells_set, b.direction = old_b, set(old_b), old_b_dir
+            c.cells, c.cells_set, c.direction = old_c, set(old_c), old_c_dir
+        if progress:
+            continue
+
+        for a in candidates:
+            cells = a.cells
+            n = len(cells)
+            for i, c in enumerate(cells):
+                for step in (1, -1):  # inward neighbour is the next / previous cell
+                    j = i + step
+                    if not 0 <= j < n:
+                        continue
+                    out = (c[0] - cells[j][0], c[1] - cells[j][1])
+                    if not _on_edge_outward(cols, rows, c, out):
+                        continue
+                    size = rng.randint(min_piece, max_piece)
+                    if step == 1:
+                        piece = cells[i:i + size][::-1]
+                        left, right = cells[:i], cells[i + size:]
+                    else:
+                        piece = cells[max(0, i - size + 1):i + 1]
+                        left, right = cells[:max(0, i - size + 1)], cells[i + 1:]
+                    if len(piece) < min_piece or 0 < len(left) < 2 or 0 < len(right) < 2:
+                        continue
+                    new_parts = [make(piece)] + ([make(left)] if left else [])
+                    old_cells = a.cells
+                    if right:
+                        a.cells, a.cells_set = right, set(right)
+                        arrows.extend(new_parts)
+                    else:
+                        arrows.remove(a)
+                        arrows.extend(new_parts)
+                    if _is_fully_solvable(cols, rows, arrows):
+                        progress = True
+                        break
+                    for p in new_parts:
+                        arrows.remove(p)
+                    if right:
+                        a.cells, a.cells_set = old_cells, set(old_cells)
+                    else:
+                        arrows.append(a)
+                if progress:
+                    break
+            if progress:
+                break
+    return arrows
+
+
 def _dependency_depth(cols, rows, arrows):
     """Rounds needed to clear the board if every currently-free arrow is
     pulled at once each round -- roughly how many moves ahead the player
@@ -410,10 +543,10 @@ def _dependency_depth(cols, rows, arrows):
     return rounds
 
 
-def _build_board(cols, rows, rng, max_chunk, max_len, keep_free, max_retries=50):
+def _build_board(cols, rows, rng, max_chunk, max_len, free_ratio, max_retries=50):
     """Ring tiling -> grow spirals -> random winding joins -> grow spirals
-    again -> snip short arrows off the non-wrapping ones -> hide extra heads
-    that point straight off the board. The result mixes short arrows, long
+    again -> snip short arrows off the non-wrapping ones -> bring the arrows
+    that point straight off the board to `free_ratio` of the total. The result mixes short arrows, long
     winding ones and spirals, and is re-validated."""
     for _ in range(max_retries):
         board = _fill_board(cols, rows, rng, 2, max_chunk, wrap_prob=0.7)
@@ -424,7 +557,9 @@ def _build_board(cols, rows, rng, max_chunk, max_len, keep_free, max_retries=50)
                               wrap_bias=1.0, wrap_len_bonus=20)
         board = _grow_spirals(cols, rows, board, max_len=40)
         board = _split_arrows(cols, rows, board, rng, frac=0.8)
-        board = _reduce_free(cols, rows, board, rng, keep_free)
+        board = _raise_free(cols, rows, board, rng, free_ratio)
+        board = _reduce_free(cols, rows, board, rng,
+                             keep=max(1, round(free_ratio * len(board))))
         if _is_valid_board(cols, rows, board):
             return board
     return None
@@ -439,11 +574,10 @@ def generate_level(level_number, rng, candidates=12):
     max_chunk = max(3, 6 - level_number // 6)   # shorter chunks -> more turns
     max_len = min(12 + level_number // 3, 18)   # long, winding arrows
     target_depth = min(4 + level_number, 14)
-    keep_free = max(1, 4 - level_number // 3)   # arrows that can be pulled at the start
 
     best, best_gap = None, None
     for _ in range(candidates):
-        board = _build_board(cols, rows, rng, max_chunk, max_len, keep_free)
+        board = _build_board(cols, rows, rng, max_chunk, max_len, FREE_RATIO)
         if board is None:
             continue
         gap = abs(_dependency_depth(cols, rows, board) - target_depth)
@@ -663,8 +797,11 @@ class Game:
             self.start_level(self.level, keep_hearts=True)
 
     # -- draw ---------------------------------------------------------
+    def line_width(self):
+        return max(2, round(self.cell * 0.18))
+
     def draw_line(self, surface, color, points):
-        width = max(1, int(self.cell * 0.045))
+        width = self.line_width()
         if len(points) >= 2:
             pygame.draw.lines(surface, color, False, points, width)
         for p in points:
@@ -676,10 +813,10 @@ class Game:
         pokes past the board edge."""
         hx, hy = head_point
         dx, dy = direction
-        tip = (hx + dx * self.cell * 0.50, hy + dy * self.cell * 0.50)
+        tip = (hx + dx * self.cell * 0.30, hy + dy * self.cell * 0.30)
         base = (hx, hy)
         px, py = -dy, dx
-        half = self.cell * 0.09
+        half = self.line_width() * 1.6  # wide enough to stand out from the line
         left = (base[0] + px * half, base[1] + py * half)
         right = (base[0] - px * half, base[1] - py * half)
         pygame.draw.polygon(surface, color, [tip, left, right])
@@ -727,7 +864,7 @@ class Game:
     def draw(self):
         self.screen.fill(COLOR_BG)
         pygame.draw.rect(self.screen, COLOR_PANEL, self.board_rect, border_radius=14)
-        spot_r = max(2, int(self.cell * 0.1))
+        spot_r = self.line_width()  # a bit wider than the line, so spots stay visible under it
         for r in range(self.rows):
             for c in range(self.cols):
                 x, y = self.cell_center(c, r)

@@ -25,7 +25,7 @@ Every cell on the board is covered by an arrow's line. You can only pull out an 
 
 ### Levels and winning
 
-- Boards are square. They start at 5×5 on level 1 and grow by one cell per level, up to 18×18 from level 14 on.
+- Boards are square. They start at 5×5 on level 1 and grow by one cell per level, up to 24×24 on level 20.
 - Higher levels have more arrows and need you to plan the pulling order further ahead.
 - **Clear level 20 to win.** From the win screen you can start a new game from level 1.
 
@@ -74,15 +74,17 @@ The steps are:
    Split the board into concentric square rings, from the outer edge inward. Cut each ring into arrows of varying length, with heads pointing along the ring. In every ring, one arrow is cut to end exactly on a corner.
    - An arrow's path only ever runs through cells further along its own ring or in rings further out.
    - So pulling from the outside in always clears the board.
-   - At the start, only arrows with their head on a board corner can move.
+   - At this stage, only arrows with their head on a board corner can move at the start.
 2. **Grow wrapping arrows**
    For arrows that already curve into a U shape or more, join the neighbouring arrow onto the tail when that makes it wrap further. This produces long spirals.
 3. **Join arrows**
    Join neighbouring arrows into long, winding ones.
 4. **Cut short arrows**
    Snip 2–4 cells off the tail of arrows that don't wrap around, making short arrows.
-5. **Reduce arrows that can move at the start**
-   Hide the heads of arrows that sit on the edge pointing outward by joining them to a neighbour, flipping them, or handing the head cell to a neighbour.
+5. **Set the share of arrows that can move at the start**
+   Arrows that sit on the edge pointing straight out can be pulled right away. Their share is brought to about 25% of all arrows.
+   - To add more: flip an arrow whose tail is on the edge, grow an arrow one cell into the edge, or cut a short piece where a line runs from the edge straight inward.
+   - To remove some: join it to a neighbour, flip it, or hand its head cell to a neighbour.
 
 In steps 2–5, every change is checked to make sure the board can still be fully cleared. Changes that would make it unsolvable are undone.
 
@@ -94,10 +96,11 @@ Adjust the constants at the top of `gogoblast.py`.
 
 | Constant | Default | Meaning |
 |---|---|---|
-| `CELL_PX` | 32 | On-screen size of one cell (pixels) |
-| `MAX_SIDE` | 18 | Largest board side (cells) |
+| `CELL_PX` | 18 | On-screen size of one cell (pixels) |
+| `MAX_SIDE` | 24 | Largest board side (cells) |
 | `MAX_HEARTS` | 5 | Mistakes allowed per level |
 | `FINAL_LEVEL` | 20 | Clearing this level wins the game |
+| `FREE_RATIO` | 0.25 | Share of arrows that can be pulled at the start |
 | `REMOVE_DURATION` | 0.35 | Seconds for the pull-out animation |
 | `COLOR_ARROW` | black | Arrow color |
 | `COLOR_SPOT` | green | Color of the dot at each cell center |
