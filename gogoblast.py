@@ -46,6 +46,7 @@ class Arrow:
         self.remove_t = 0.0
         self.extractable = False
         self.shake_t = 0.0
+        self.fixed = False  # a straight line dividing the board: later passes leave it alone
 
     @property
     def head(self):
@@ -161,6 +162,154 @@ def _fill_board(cols, rows, rng, min_chunk, max_chunk, wrap_prob=0.0):
     return arrows
 
 
+def _cut_line(arrows, line):
+    """Lay the straight `line` over the board as a new arrow, cutting every
+    arrow it crosses into the runs left on either side of it. A run of two
+    or more cells becomes its own arrow, pointing along its last segment; a
+    lone cell is given to a neighbouring arrow whose tail it touches (so
+    that arrow keeps its head). Returns a new arrow list (the given arrows
+    are left untouched), or None if a lone cell has nowhere to go."""
+    on_line = set(line)
+    kept, pieces = [], []
+    for a in arrows:
+        if not a.cells_set & on_line:
+            b = Arrow(0, list(a.cells), a.direction)
+            b.fixed = a.fixed
+            kept.append(b)
+            continue
+        run = []
+        for c in a.cells + [None]:
+            if c is None or c in on_line:
+                if run:
+                    pieces.append(run)
+                run = []
+            else:
+                run.append(c)
+    out = list(kept)
+    lone = []
+    for cells in pieces:
+        if len(cells) == 1:
+            lone.append(cells[0])
+        else:
+            (px, py), (hx, hy) = cells[-2], cells[-1]
+            out.append(Arrow(0, cells, (hx - px, hy - py)))
+    (px, py), (hx, hy) = line[-2], line[-1]
+    divider = Arrow(0, list(line), (hx - px, hy - py))
+    divider.fixed = True
+    for x, y in lone:
+        for b in out:
+            if b.fixed:
+                continue
+            tx, ty = b.cells[0]
+            if abs(tx - x) + abs(ty - y) == 1:
+                b.cells = [(x, y)] + b.cells
+                b.cells_set = set(b.cells)
+                break
+        else:
+            return None
+    return out + [divider]
+
+
+def _add_dividers(cols, rows, arrows, rng, count, min_side=2, tries=8):
+    """Split the board with up to `count` long straight arrows, cut into an
+    already clearable board one at a time (see _cut_line). Each line runs
+    across the whole of the rectangle it splits (wall to wall), so the
+    board ends up divided again and again into smaller rectangles; the
+    biggest rectangle is split next, across its longer side, pointing
+    either way along it. A cut is kept only if the board can still be
+    fully cleared, with stuck arrows reversed if need be (see _untangle).
+    The dividing arrows are marked fixed so the later passes keep them
+    whole and straight; since no other arrow can join across them, the
+    rectangles stay apart."""
+    regions = [(0, 0, cols, rows)]
+    for _ in range(count):
+        regions.sort(key=lambda g: -g[2] * g[3])
+        done = False
+        for k, (x, y, w, h) in enumerate(regions):
+            axes = []
+            if w >= 2 * min_side + 1:
+                axes.append('v')
+            if h >= 2 * min_side + 1:
+                axes.append('h')
+            if len(axes) == 2 and w != h:
+                axes = ['v' if w > h else 'h']
+            for _ in range(tries if axes else 0):
+                if rng.choice(axes) == 'v':
+                    c = rng.randint(x + min_side, x + w - min_side - 1)
+                    line = [(c, r) for r in range(y, y + h)]
+                    parts = [(x, y, c - x, h), (c + 1, y, x + w - c - 1, h)]
+                else:
+                    r = rng.randint(y + min_side, y + h - min_side - 1)
+                    line = [(c, r) for c in range(x, x + w)]
+                    parts = [(x, y, w, r - y), (x, r + 1, w, y + h - r - 1)]
+                if rng.random() < 0.5:
+                    line = line[::-1]
+                cut = _cut_line(arrows, line)
+                if cut is None:
+                    continue
+                if not _untangle(cols, rows, cut, rng, max_steps=60):
+                    continue
+                arrows = cut
+                regions[k:k + 1] = parts
+                done = True
+                break
+            if done:
+                break
+        if not done:
+            break
+    return arrows
+
+
+def _reverse(a):
+    a.cells = a.cells[::-1]
+    (px, py), (hx, hy) = a.cells[-2], a.cells[-1]
+    a.direction = (hx - px, hy - py)
+
+
+def _ray_clear(cols, rows, head, direction, occ):
+    x, y = head
+    dx, dy = direction
+    x += dx
+    y += dy
+    while 0 <= x < cols and 0 <= y < rows:
+        if (x, y) in occ:
+            return False
+        x += dx
+        y += dy
+    return True
+
+
+def _untangle(cols, rows, arrows, rng, max_steps=300):
+    """With many dividing lines, the parts left between them easily block
+    each other in a loop. Reverse stuck arrows one at a time (any arrow,
+    dividing lines included) until the board can be fully cleared: first
+    one whose reversed exit runs clear of the stuck arrows (so it can be
+    pulled out once the others are gone), otherwise a random one, kept
+    when fewer arrows are left stuck (and now and then when it's no worse,
+    to get past plateaus)."""
+    stuck = _stuck_arrows(cols, rows, arrows)
+    for _ in range(max_steps):
+        if not stuck:
+            return True
+        occ = set().union(*(a.cells_set for a in stuck))
+        rng.shuffle(stuck)
+        for a in stuck:
+            (hx, hy), (px, py) = a.cells[0], a.cells[1]
+            if _ray_clear(cols, rows, (hx, hy), (hx - px, hy - py), occ):
+                _reverse(a)
+                stuck = _stuck_arrows(cols, rows, arrows)
+                break
+        else:
+            a = stuck[0]
+            _reverse(a)
+            now = _stuck_arrows(cols, rows, arrows)
+            if len(now) < len(stuck) or (len(now) == len(stuck) and rng.random() < 0.3):
+                stuck = now
+            else:
+                _reverse(a)
+    return not stuck
+
+
 def _is_valid_board(cols, rows, arrows):
     seen = set()
     for a in arrows:
@@ -192,11 +341,14 @@ def _merge_arrows(cols, rows, arrows, rng, max_len, attempts, wrap_bias=0.0,
     owner = {c: a for a in arrows for c in a.cells}
     for _ in range(attempts):
         a = rng.choice(arrows)
+        if a.fixed:
+            continue
         tx, ty = a.cells[0]
         options = []
         for dx, dy in DIR4:
             b = owner.get((tx + dx, ty + dy))
-            if b is None or b is a or len(a.cells) + len(b.cells) > max_len + wrap_len_bonus:
+            if (b is None or b is a or b.fixed
+                    or len(a.cells) + len(b.cells) > max_len + wrap_len_bonus):
                 continue
             if b.cells[-1] == (tx + dx, ty + dy):
                 joined = b.cells + a.cells
@@ -247,7 +399,7 @@ def _grow_spirals(cols, rows, arrows, max_len):
             options = []
             for dx, dy in DIR4:
                 b = owner.get((tx + dx, ty + dy))
-                if b is None or b is a or len(a.cells) + len(b.cells) > max_len:
+                if b is None or b is a or b.fixed or len(a.cells) + len(b.cells) > max_len:
                     continue
                 if b.cells[-1] == (tx + dx, ty + dy):
                     joined = b.cells + a.cells
@@ -278,7 +430,7 @@ def _split_arrows(cols, rows, arrows, rng, frac):
     construction; the rest keeps the original head and shaft. A split is
     kept only if the board can still be fully cleared."""
     for a in list(arrows):
-        if len(a.cells) < 6 or _winding(a.cells) >= 3 or rng.random() >= frac:
+        if a.fixed or len(a.cells) < 6 or _winding(a.cells) >= 3 or rng.random() >= frac:
             continue
         k = rng.randint(2, min(4, len(a.cells) - 2))
         piece, rest = a.cells[:k], a.cells[k:]
@@ -416,16 +568,20 @@ def _reduce_free(cols, rows, arrows, rng, keep, max_len=60):
         for b in free:
             options = [('flip', b, b.cells[::-1])]
             hx, hy = b.cells[-1]
-            if len(b.cells) >= 3:
+            if b.fixed:
+                pass  # a dividing line may only be flipped
+            elif len(b.cells) >= 3:
                 for dx, dy in DIR4:
                     a = owner.get((hx + dx, hy + dy))
-                    if a is not None and a is not b and a.cells[0] == (hx + dx, hy + dy):
+                    if (a is not None and a is not b and not a.fixed
+                            and a.cells[0] == (hx + dx, hy + dy)):
                         options.append(('trim', a, [(hx, hy)] + a.cells))
-            for end, seq in ((b.cells[-1], b.cells), (b.cells[0], b.cells[::-1])):
+            for end, seq in (() if b.fixed else
+                             ((b.cells[-1], b.cells), (b.cells[0], b.cells[::-1]))):
                 ex, ey = end
                 for dx, dy in DIR4:
                     a = owner.get((ex + dx, ey + dy))
-                    if (a is None or a is b or a.cells[0] != (ex + dx, ey + dy)
+                    if (a is None or a is b or a.fixed or a.cells[0] != (ex + dx, ey + dy)
                             or len(a.cells) + len(b.cells) > max_len):
                         continue
                     options.append(('join', a, seq + a.cells))
@@ -501,7 +657,7 @@ def _raise_free(cols, rows, arrows, rng, ratio, min_piece=2, max_piece=4):
     while short_of_target() and progress:
         progress = False
         free_ids = {id(a) for a in _free_arrows(cols, rows, arrows)}
-        candidates = [a for a in arrows if id(a) not in free_ids]
+        candidates = [a for a in arrows if id(a) not in free_ids and not a.fixed]
         rng.shuffle(candidates)
 
         for a in candidates:
@@ -526,7 +682,7 @@ def _raise_free(cols, rows, arrows, rng, ratio, min_piece=2, max_piece=4):
             inner = ((ex, 1) if ey == 0 else (ex, rows - 2) if ey == rows - 1
                      else (1, ey) if ex == 0 else (cols - 2, ey))
             b, c = owner[e], owner.get(inner)
-            if c is None or c is b or id(c) in free_ids:
+            if c is None or c is b or b.fixed or c.fixed or id(c) in free_ids:
                 continue
             if c.cells[-1] == inner:
                 grown = c.cells + [e]
@@ -631,16 +787,19 @@ def _dependency_depth(cols, rows, arrows):
 
 
 def _build_board(cols, rows, rng, max_chunk, max_len, free_ratio, long_len,
-                 max_retries=50):
-    """Ring tiling -> grow spirals -> random winding joins -> grow spirals
-    again -> snip short arrows off the non-wrapping ones -> cut long straight
-    arrows out until they match the long wrapping ones -> bring the arrows
-    that point straight off the board to `free_ratio` of the total. The result mixes short arrows, long
-    straight and winding ones and spirals, and is re-validated."""
+                 dividers, max_retries=50):
+    """Long straight arrows dividing the board -> ring tiling of each part
+    -> grow spirals -> random winding joins -> grow spirals again -> snip
+    short arrows off the non-wrapping ones -> cut long straight arrows out
+    until they match the long wrapping ones -> bring the arrows that point
+    straight off the board to `free_ratio` of the total. The result mixes
+    short arrows, long straight and winding ones and spirals, and is
+    re-validated."""
     for _ in range(max_retries):
         board = _fill_board(cols, rows, rng, 2, max_chunk, wrap_prob=0.7)
         if board is None:
             continue
+        board = _add_dividers(cols, rows, board, rng, dividers)
         board = _grow_spirals(cols, rows, board, max_len=40)
         board = _merge_arrows(cols, rows, board, rng, max_len, attempts=300,
                               wrap_bias=1.0, wrap_len_bonus=20)
@@ -665,10 +824,12 @@ def generate_level(level_number, rng, candidates=12):
     max_len = min(12 + level_number // 3, 18)   # long, winding arrows
     target_depth = min(4 + level_number, 14)
     long_len = max(4, cols // 3)   # "long" for balancing straight vs. wrapping arrows
+    dividers = 1 + level_number // 2   # straight arrows cutting the board, nested deeper and deeper
 
     best, best_gap = None, None
     for _ in range(candidates):
-        board = _build_board(cols, rows, rng, max_chunk, max_len, FREE_RATIO, long_len)
+        board = _build_board(cols, rows, rng, max_chunk, max_len, FREE_RATIO, long_len,
+                             dividers)
         if board is None:
             continue
         gap = abs(_dependency_depth(cols, rows, board) - target_depth)
@@ -685,8 +846,14 @@ def generate_level(level_number, rng, candidates=12):
 
 def _is_fully_solvable(cols, rows, arrows):
     """Greedy-remove simulation used as a safety net to verify a generated
-    board can always be fully cleared. Keyed by object identity, not idx,
-    since idx values go stale while boards are being merged and split."""
+    board can always be fully cleared."""
+    return not _stuck_arrows(cols, rows, arrows)
+
+
+def _stuck_arrows(cols, rows, arrows):
+    """Arrows left over once every arrow that can be pulled out has been,
+    over and over. Keyed by object identity, not idx, since idx values go
+    stale while boards are being merged and split."""
     remaining = {id(a): a for a in arrows if not a.removed}
     removed = set()
     progress = True
@@ -713,7 +880,7 @@ def _is_fully_solvable(cols, rows, arrows):
             if ok:
                 removed.add(k)
                 progress = True
-    return len(removed) == len(remaining)
+    return [a for k, a in remaining.items() if k not in removed]
 
 
 def _arc_lengths(points):
@@ -754,6 +921,8 @@ class Game:
 
         self.level = 1
         self.score = 0
+        self.selecting = False  # the level select screen is open
+        self.select_button = pygame.Rect(0, 0, 0, 0)
         self.cleared_overlay_t = 0.0
         self.heart_flash_t = 0.0
         self.start_level(self.level)
@@ -874,6 +1043,29 @@ class Game:
         elif self.level_cleared:
             self.start_level(self.level + 1)
 
+    def choose_level(self, level_number):
+        """Jump straight to any level from the level select screen, with
+        full hearts and the score carried over."""
+        self.selecting = False
+        self.won = False
+        self.start_level(level_number)
+
+    def _level_buttons(self):
+        """Rects of the level select screen's buttons, as (level, rect)."""
+        per_row, size, gap = 5, 72, 16
+        n_rows = (FINAL_LEVEL + per_row - 1) // per_row
+        x0 = (WINDOW_W - (per_row * size + (per_row - 1) * gap)) // 2
+        y0 = (WINDOW_H - (n_rows * size + (n_rows - 1) * gap)) // 2 + 20
+        return [(n, pygame.Rect(x0 + (n - 1) % per_row * (size + gap),
+                                y0 + (n - 1) // per_row * (size + gap), size, size))
+                for n in range(1, FINAL_LEVEL + 1)]
+
+    def handle_select_click(self, pos):
+        for n, rect in self._level_buttons():
+            if rect.collidepoint(pos):
+                self.choose_level(n)
+                return
+
     def retry(self):
         """After losing all hearts: same level, fresh board, score rolled
         back to what it was when the level started."""
@@ -969,6 +1161,10 @@ class Game:
             True, COLOR_SUBTEXT)
         self.screen.blit(info, (MARGIN, 54))
         self.draw_hearts()
+        label = self.font_small.render("Select Level (L)", True, COLOR_TEXT)
+        self.select_button = label.get_rect(center=(WINDOW_W // 2, 40)).inflate(24, 14)
+        pygame.draw.rect(self.screen, COLOR_PANEL, self.select_button, border_radius=8)
+        self.screen.blit(label, label.get_rect(center=self.select_button.center))
 
         for a in self.arrows:
             if a.removed:
@@ -986,7 +1182,7 @@ class Game:
                 self.draw_arrow(self.screen, a, COLOR_ARROW, points)
 
         hint = self.font_small.render(
-            "Click an arrow whose path out is clear (a wrong click costs a heart)  |  R: reshuffle  |  Esc: quit",
+            "Click an arrow whose path out is clear (a wrong click costs a heart)  |  R: reshuffle  |  L: level  |  Esc: quit",
             True, COLOR_SUBTEXT)
         self.screen.blit(hint, (MARGIN, WINDOW_H - 28))
 
@@ -1023,7 +1219,29 @@ class Game:
             self.screen.blit(msg, msg.get_rect(center=(WINDOW_W // 2, WINDOW_H // 2 - 10)))
             self.screen.blit(sub, sub.get_rect(center=(WINDOW_W // 2, WINDOW_H // 2 + 30)))
 
+        if self.selecting:
+            self.draw_level_select()
+
         pygame.display.flip()
+
+    def draw_level_select(self):
+        overlay = pygame.Surface((WINDOW_W, WINDOW_H), pygame.SRCALPHA)
+        overlay.fill((20, 22, 30, 200))
+        self.screen.blit(overlay, (0, 0))
+        buttons = self._level_buttons()
+        msg = self.font_big.render("SELECT LEVEL", True, (255, 255, 255))
+        self.screen.blit(msg, msg.get_rect(center=(WINDOW_W // 2, buttons[0][1].top - 50)))
+        mouse = pygame.mouse.get_pos()
+        for n, rect in buttons:
+            current = n == self.level
+            hover = rect.collidepoint(mouse)
+            color = COLOR_SPOT if current else (255, 255, 255) if hover else COLOR_PANEL
+            pygame.draw.rect(self.screen, color, rect, border_radius=10)
+            num = self.font_big.render(str(n), True, COLOR_TEXT)
+            self.screen.blit(num, num.get_rect(center=rect.center))
+        sub = self.font_mid.render("Click a level to play it  |  L or Esc: back",
+                                   True, (230, 230, 230))
+        self.screen.blit(sub, sub.get_rect(center=(WINDOW_W // 2, buttons[-1][1].bottom + 40)))
 
     def draw_heart(self, cx, cy, size, color):
         r = size / 4
@@ -1053,8 +1271,16 @@ class Game:
                 if event.type == pygame.QUIT:
                     pygame.quit()
                     sys.exit()
+                elif event.type == pygame.KEYDOWN and self.selecting:
+                    if event.key in (pygame.K_ESCAPE, pygame.K_l):
+                        self.selecting = False
+                elif event.type == pygame.MOUSEBUTTONDOWN and self.selecting:
+                    if event.button == 1:
+                        self.handle_select_click(event.pos)
                 elif event.type == pygame.KEYDOWN:
-                    if event.key == pygame.K_ESCAPE:
+                    if event.key == pygame.K_l:
+                        self.selecting = True
+                    elif event.key == pygame.K_ESCAPE:
                         pygame.quit()
                         sys.exit()
                     elif event.key == pygame.K_r:
@@ -1065,7 +1291,9 @@ class Game:
                         else:
                             self.next_level()
                 elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                    if self.game_over:
+                    if self.select_button.collidepoint(event.pos):
+                        self.selecting = True
+                    elif self.game_over:
                         self.retry()
                     elif self.level_cleared:
                         self.next_level()

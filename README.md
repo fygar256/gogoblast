@@ -28,6 +28,7 @@ Every cell on the board is covered by an arrow's line. You can only pull out an 
 - Boards are square. They start at 5×5 on level 1 and grow by one cell per level, up to 24×24 on level 20.
 - Higher levels have more arrows and need you to plan the pulling order further ahead.
 - **Clear level 20 to win.** From the win screen you can start a new game from level 1.
+- You can jump to any level at any time: press `L` or click **Select Level (L)** at the top, then click a level number. The chosen level starts with full hearts, and your score carries over.
 
 ### Score
 
@@ -45,6 +46,7 @@ Every cell on the board is covered by an arrow's line. You can only pull out an 
 | Left click / `SPACE` (after GAME OVER) | Replay the same level |
 | Left click / `SPACE` (after winning) | New game from level 1 |
 | `R` | Regenerate the current board (hearts unchanged) |
+| `L` / click **Select Level (L)** | Open the level select screen (click a level to play it; `L` / `Esc` to go back) |
 | `Esc` | Quit |
 
 ## Requirements
@@ -71,24 +73,26 @@ Every board is generated at random. Before a board is used, it is checked to mee
 The steps are:
 
 1. **Tile the board in rings**
-   Split the board into concentric square rings, from the outer edge inward. Cut each ring into arrows of varying length, with heads pointing along the ring. In every ring, one arrow is cut to end exactly on a corner.
-   - An arrow's path only ever runs through cells further along its own ring or in rings further out.
-   - So pulling from the outside in always clears the board.
-   - At this stage, only arrows with their head on a board corner can move at the start.
-2. **Grow wrapping arrows**
+   Split the board into concentric rings, from the outer edge inward. Cut each ring into arrows of varying length, with heads pointing along the ring. In every ring, one arrow is cut to end exactly on a corner.
+   - An arrow's path only runs further along its own ring or through outer rings, so pulling from the outside in always clears the board.
+2. **Divide the board again and again with long straight arrows**
+   Lay straight arrows across the board one at a time, splitting it into smaller and smaller rectangles. Each line runs wall to wall across the rectangle it splits (the biggest rectangle is split next, across its longer side), and the arrows it crosses are cut into the pieces left on either side. The number of lines grows with the level: 1 + level ÷ 2 (rounded down), so 11 at level 20.
+   - A line is kept only if the board can still be fully cleared, reversing stuck arrows if needed; otherwise another position is tried.
+   - The later steps never join, cut or shorten these lines, so the board stays divided.
+3. **Grow wrapping arrows**
    For arrows that already curve into a U shape or more, join the neighbouring arrow onto the tail when that makes it wrap further. This produces long spirals.
-3. **Join arrows**
+4. **Join arrows**
    Join neighbouring arrows into long, winding ones.
-4. **Cut short arrows**
+5. **Cut short arrows**
    Snip 2–4 cells off the tail of arrows that don't wrap around, making short arrows.
-5. **Balance long straight and long wrapping arrows**
+6. **Balance long straight and long wrapping arrows**
    While long wrapping arrows (U shape or more) outnumber long straight ones, cut a straight stretch out of another arrow as a long straight arrow. "Long" means at least a third of the board side (4 cells minimum). Arrows that don't wrap are cut first, so spirals are kept where possible.
-6. **Set the share of arrows that can move at the start**
+7. **Set the share of arrows that can move at the start**
    Arrows that sit on the edge pointing straight out can be pulled right away. Their share is brought to about 25% of all arrows.
    - To add more: flip an arrow whose tail is on the edge, grow an arrow one cell into the edge, or cut a short piece where a line runs from the edge straight inward.
    - To remove some: join it to a neighbour, flip it, or hand its head cell to a neighbour.
 
-In steps 2–6, every change is checked to make sure the board can still be fully cleared. Changes that would make it unsolvable are undone.
+In steps 3–7, every change is checked to make sure the board can still be fully cleared. Changes that would make it unsolvable are undone.
 
 Finally, several candidate boards built with the same settings are compared. "Dependency depth" is how many layers of arrows have to be pulled before a given arrow can move. The candidate whose depth is closest to the target for the level is picked, so difficulty rises smoothly from level to level.
 
