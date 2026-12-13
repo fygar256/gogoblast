@@ -27,10 +27,10 @@ COLOR_TEXT = (30, 34, 45)
 COLOR_SUBTEXT = (90, 98, 120)
 
 REMOVE_DURATION = 0.35
-CELL_PX = 18       # on-screen cell size; the board grows visibly with the level
-MAX_SIDE = 24      # largest square board: keeps growing through level 20
+CELL_PX = 12       # on-screen cell size; the board grows visibly with the level
+MAX_SIDE = 44      # largest square board: keeps growing through level 40
 MAX_HEARTS = 5     # wrong clicks allowed per level
-FINAL_LEVEL = 20   # clearing this level wins the game
+FINAL_LEVEL = 40   # clearing this level wins the game
 FREE_RATIO = 0.25  # share of arrows that point straight off the board at the start
 
 
@@ -825,6 +825,8 @@ def generate_level(level_number, rng, candidates=12):
     target_depth = min(4 + level_number, 14)
     long_len = max(4, cols // 3)   # "long" for balancing straight vs. wrapping arrows
     dividers = 1 + level_number // 2   # straight arrows cutting the board, nested deeper and deeper
+    # big boards take long to build: fewer candidates once past 24x24
+    candidates = max(3, candidates * 24 * 24 // (cols * rows))
 
     best, best_gap = None, None
     for _ in range(candidates):
@@ -852,35 +854,51 @@ def _is_fully_solvable(cols, rows, arrows):
 
 def _stuck_arrows(cols, rows, arrows):
     """Arrows left over once every arrow that can be pulled out has been,
-    over and over. Keyed by object identity, not idx, since idx values go
+    over and over. Each arrow waits on the first arrow its exit runs into;
+    when that one is pulled out, only the arrows waiting on it are looked
+    at again. Works on positions in the list, not idx, since idx values go
     stale while boards are being merged and split."""
-    remaining = {id(a): a for a in arrows if not a.removed}
-    removed = set()
-    progress = True
-    while progress and len(removed) < len(remaining):
-        progress = False
-        occ = set()
-        for k, a in remaining.items():
-            if k not in removed:
-                occ |= a.cells_set
-        for k, a in remaining.items():
-            if k in removed:
-                continue
-            x, y = a.head
-            dx, dy = a.direction
+    live = [a for a in arrows if not a.removed]
+    owner = {}
+    for i, a in enumerate(live):
+        for c in a.cells:
+            owner[c] = i
+
+    def blocker(i):
+        a = live[i]
+        x, y = a.cells[-1]
+        dx, dy = a.direction
+        x += dx
+        y += dy
+        while 0 <= x < cols and 0 <= y < rows:
+            j = owner.get((x, y))
+            if j is not None:
+                return j  # its own body too: a self-pointing arrow is stuck
             x += dx
             y += dy
-            ok = True
-            while 0 <= x < cols and 0 <= y < rows:
-                if (x, y) in occ:  # includes its own body: a self-pointing arrow is stuck
-                    ok = False
-                    break
-                x += dx
-                y += dy
-            if ok:
-                removed.add(k)
-                progress = True
-    return [a for k, a in remaining.items() if k not in removed]
+        return None
+
+    waiting = [[] for _ in live]
+    ready = []
+    for i in range(len(live)):
+        j = blocker(i)
+        if j is None:
+            ready.append(i)
+        elif j != i:
+            waiting[j].append(i)
+    removed = [False] * len(live)
+    while ready:
+        i = ready.pop()
+        removed[i] = True
+        for c in live[i].cells:
+            del owner[c]
+        for k in waiting[i]:
+            j = blocker(k)
+            if j is None:
+                ready.append(k)
+            elif j != k:
+                waiting[j].append(k)
+    return [a for i, a in enumerate(live) if not removed[i]]
 
 
 def _arc_lengths(points):
@@ -1052,7 +1070,7 @@ class Game:
 
     def _level_buttons(self):
         """Rects of the level select screen's buttons, as (level, rect)."""
-        per_row, size, gap = 5, 72, 16
+        per_row, size, gap = 8, 60, 12
         n_rows = (FINAL_LEVEL + per_row - 1) // per_row
         x0 = (WINDOW_W - (per_row * size + (per_row - 1) * gap)) // 2
         y0 = (WINDOW_H - (n_rows * size + (n_rows - 1) * gap)) // 2 + 20

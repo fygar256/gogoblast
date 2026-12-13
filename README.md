@@ -25,9 +25,9 @@ Every cell on the board is covered by an arrow's line. You can only pull out an 
 
 ### Levels and winning
 
-- Boards are square. They start at 5×5 on level 1 and grow by one cell per level, up to 24×24 on level 20.
+- Boards are square. They start at 5×5 on level 1 and grow by one cell per level, up to 44×44 on level 40.
 - Higher levels have more arrows and need you to plan the pulling order further ahead.
-- **Clear level 20 to win.** From the win screen you can start a new game from level 1.
+- **Clear level 40 to win.** From the win screen you can start a new game from level 1.
 - You can jump to any level at any time: press `L` or click **Select Level (L)** at the top, then click a level number. The chosen level starts with full hearts, and your score carries over.
 
 ### Score
@@ -76,7 +76,7 @@ The steps are:
    Split the board into concentric rings, from the outer edge inward. Cut each ring into arrows of varying length, with heads pointing along the ring. In every ring, one arrow is cut to end exactly on a corner.
    - An arrow's path only runs further along its own ring or through outer rings, so pulling from the outside in always clears the board.
 2. **Divide the board again and again with long straight arrows**
-   Lay straight arrows across the board one at a time, splitting it into smaller and smaller rectangles. Each line runs wall to wall across the rectangle it splits (the biggest rectangle is split next, across its longer side), and the arrows it crosses are cut into the pieces left on either side. The number of lines grows with the level: 1 + level ÷ 2 (rounded down), so 11 at level 20.
+   Lay straight arrows across the board one at a time, splitting it into smaller and smaller rectangles. Each line runs wall to wall across the rectangle it splits (the biggest rectangle is split next, across its longer side), and the arrows it crosses are cut into the pieces left on either side. The number of lines grows with the level: 1 + level ÷ 2 (rounded down), so 11 at level 20 and 21 at level 40.
    - A line is kept only if the board can still be fully cleared, reversing stuck arrows if needed; otherwise another position is tried.
    - The later steps never join, cut or shorten these lines, so the board stays divided.
 3. **Grow wrapping arrows**
@@ -102,10 +102,10 @@ Adjust the constants at the top of `gogoblast.py`.
 
 | Constant | Default | Meaning |
 |---|---|---|
-| `CELL_PX` | 18 | On-screen size of one cell (pixels) |
-| `MAX_SIDE` | 24 | Largest board side (cells) |
+| `CELL_PX` | 12 | On-screen size of one cell (pixels) |
+| `MAX_SIDE` | 44 | Largest board side (cells) |
 | `MAX_HEARTS` | 5 | Mistakes allowed per level |
-| `FINAL_LEVEL` | 20 | Clearing this level wins the game |
+| `FINAL_LEVEL` | 40 | Clearing this level wins the game |
 | `FREE_RATIO` | 0.25 | Share of arrows that can be pulled at the start |
 | `REMOVE_DURATION` | 0.35 | Seconds for the pull-out animation |
 | `COLOR_ARROW` | black | Arrow color |
