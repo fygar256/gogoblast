@@ -76,17 +76,17 @@ The steps are:
    Split the board into concentric rings, from the outer edge inward. Cut each ring into arrows of varying length, with heads pointing along the ring. In every ring, one arrow is cut to end exactly on a corner.
    - An arrow's path only runs further along its own ring or through outer rings, so pulling from the outside in always clears the board.
 2. **Divide the board again and again with long straight arrows**
-   Lay straight arrows across the board one at a time, splitting it into smaller and smaller rectangles. Each line runs wall to wall across the rectangle it splits (the biggest rectangle is split next, across its longer side), and the arrows it crosses are cut into the pieces left on either side. The number of lines grows with the level: 1 + level ÷ 2 (rounded down), so 11 at level 20 and 21 at level 40.
+   Lay straight arrows across the board one at a time, splitting it into smaller and smaller rectangles. Each line runs wall to wall across the rectangle it splits, across its longer side, and the arrows it crosses are cut into the pieces left on either side. Usually (80% of the time) the next line goes into one of the two rectangles the last line just made, so the rectangles nest inside one another many levels deep; once those are narrower than 10 cells, or otherwise, the biggest rectangle is split next. The number of lines grows with the level: 1 + level ÷ 2 (rounded down), so 11 at level 20 and 21 at level 40.
    - A line is kept only if the board can still be fully cleared, reversing stuck arrows if needed; otherwise another position is tried.
    - The later steps never join, cut or shorten these lines, so the board stays divided.
 3. **Grow wrapping arrows**
    For arrows that already curve into a U shape or more, join the neighbouring arrow onto the tail when that makes it wrap further. This produces long spirals.
 4. **Join arrows**
-   Join neighbouring arrows into long, winding ones (more joins on bigger boards). Then L-shaped arrows are grown on their tails into U shapes, and U shapes into spirals.
+   Join neighbouring arrows into long, winding ones (more joins on bigger boards). Then L-shaped arrows are grown on their tails into U shapes, and U shapes into spirals, and arrows are curled further as in step 7.
 5. **Cut short arrows**
    Snip 2–4 cells off the tail of arrows that don't curl into a U shape, making short arrows. U shapes and spirals are left whole.
-6. **Balance long straight and long wrapping arrows**
-   While long wrapping arrows (U shape or more) outnumber long straight ones, cut a straight stretch out of another arrow as a long straight arrow. "Long" means at least a third of the board side (4 cells minimum). Arrows that don't wrap are cut first, so spirals are kept where possible.
+6. **Keep some long straight arrows**
+   While long straight arrows (dividing lines included) number less than half the long wrapping arrows (U shape or more), cut a straight stretch out of another arrow as a long straight arrow. "Long" means at least a third of the board side (4 cells minimum). Arrows that don't wrap are cut first, so spirals are kept where possible.
 7. **Curl more arrows around**
    Arrows that aren't long and straight are bent into U shapes and further: an arrow takes over the end cell of a neighbour lying next to its tail when that makes it curl further (and the two arrows curl more in total), or swallows a whole neighbour that doesn't curl when that turns it into a U shape. Two arrows lying side by side can become a hairpin this way.
 8. **Set the share of arrows that can move at the start**

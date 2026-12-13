@@ -210,22 +210,32 @@ def _cut_line(arrows, line):
     return out + [divider]
 
 
-def _add_dividers(cols, rows, arrows, rng, count, min_side=2, tries=8):
+def _add_dividers(cols, rows, arrows, rng, count, min_side=2, tries=8, nest=0.8,
+                  nest_min=10):
     """Split the board with up to `count` long straight arrows, cut into an
     already clearable board one at a time (see _cut_line). Each line runs
-    across the whole of the rectangle it splits (wall to wall), so the
-    board ends up divided again and again into smaller rectangles; the
-    biggest rectangle is split next, across its longer side, pointing
-    either way along it. A cut is kept only if the board can still be
+    across the whole of the rectangle it splits (wall to wall), across its
+    longer side and pointing either way along it. Usually (chance `nest`)
+    the next line goes into one of the two rectangles the last line just
+    made, so the rectangles nest inside one another many levels deep;
+    otherwise, or once those are narrower than `nest_min` (small rectangles
+    leave no room for arrows to curl), the biggest rectangle is split
+    next. A cut is kept only if the board can still be
     fully cleared, with stuck arrows reversed if need be (see _untangle).
     The dividing arrows are marked fixed so the later passes keep them
     whole and straight; since no other arrow can join across them, the
     rectangles stay apart."""
     regions = [(0, 0, cols, rows)]
+    focus = []  # the two rectangles made by the last line
     for _ in range(count):
-        regions.sort(key=lambda g: -g[2] * g[3])
+        order = sorted(regions, key=lambda g: -g[2] * g[3])
+        focus = [g for g in focus if min(g[2], g[3]) >= nest_min]
+        if focus and rng.random() < nest:
+            # either part, the bigger one more often
+            focus.sort(key=lambda g: -g[2] * g[3] * rng.random())
+            order = focus + [g for g in order if g not in focus]
         done = False
-        for k, (x, y, w, h) in enumerate(regions):
+        for x, y, w, h in order:
             axes = []
             if w >= 2 * min_side + 1:
                 axes.append('v')
@@ -250,7 +260,9 @@ def _add_dividers(cols, rows, arrows, rng, count, min_side=2, tries=8):
                 if not _untangle(cols, rows, cut, rng, max_steps=60):
                     continue
                 arrows = cut
-                regions[k:k + 1] = parts
+                regions.remove((x, y, w, h))
+                regions += parts
+                focus = parts
                 done = True
                 break
             if done:
@@ -548,9 +560,10 @@ def _long_kinds(arrows, long_len):
     return straight, wrap
 
 
-def _carve_straights(cols, rows, arrows, rng, long_len):
-    """Even out long straight arrows against long wrapping ones: while the
-    wrapping ones outnumber the straight ones, cut a straight stretch of at
+def _carve_straights(cols, rows, arrows, rng, long_len, share=0.5):
+    """Keep some long straight arrows next to the long wrapping ones: while
+    the straight ones number less than `share` of the wrapping ones (the
+    dividing lines count as straight), cut a straight stretch of at
     least `long_len` cells out of some arrow as its own arrow (pointing
     either way along the stretch). The part after the stretch keeps the
     old head; the part before it gets a head of its own. Arrows that don't
@@ -563,7 +576,7 @@ def _carve_straights(cols, rows, arrows, rng, long_len):
 
     while True:
         straight, wrap = _long_kinds(arrows, long_len)
-        gap = wrap - straight
+        gap = share * wrap - straight
         if gap <= 0:
             return arrows
         sources = [a for a in arrows if len(a.cells) > long_len
@@ -602,7 +615,7 @@ def _carve_straights(cols, rows, arrows, rng, long_len):
                     arrows.remove(a)
                 arrows.extend(new_parts)
                 s2, w2 = _long_kinds(arrows, long_len)
-                if abs(w2 - s2) < gap and _is_fully_solvable(cols, rows, arrows):
+                if abs(share * w2 - s2) < gap and _is_fully_solvable(cols, rows, arrows):
                     changed = True
                     break
                 for p in new_parts:
@@ -874,7 +887,8 @@ def _dependency_depth(cols, rows, arrows):
 def _build_board(cols, rows, rng, max_chunk, max_len, free_ratio, long_len,
                  dividers, max_retries=50):
     """Ring tiling -> long straight arrows dividing the board -> grow
-    spirals -> random winding joins -> grow L and U shapes further -> snip
+    spirals -> random winding joins -> grow L and U shapes further and
+    curl arrows into U shapes -> snip
     short arrows off the ones that don't curl -> cut long straight arrows
     out until they match the long wrapping ones -> curl more arrows into U
     shapes -> bring the arrows that point straight off the board to
@@ -891,6 +905,7 @@ def _build_board(cols, rows, rng, max_chunk, max_len, free_ratio, long_len,
                               attempts=max(300, 2 * cols * rows),
                               wrap_bias=1.0, wrap_len_bonus=20)
         board = _grow_spirals(cols, rows, board, max_len=40, min_winding=1)
+        board = _curl_arrows(cols, rows, board, rng, long_len, max_len)
         board = _split_arrows(cols, rows, board, rng, frac=0.8)
         board = _carve_straights(cols, rows, board, rng, long_len)
         board = _curl_arrows(cols, rows, board, rng, long_len, max_len)
@@ -909,7 +924,7 @@ def generate_level(level_number, rng, candidates=12):
     identical settings, so picking is what makes the curve smooth)."""
     cols = rows = min(4 + level_number, MAX_SIDE)   # 5x5 at level 1, +1 per level
     max_chunk = max(3, 6 - level_number // 6)   # shorter chunks -> more turns
-    max_len = min(12 + level_number // 3, 18)   # long, winding arrows
+    max_len = min(12 + level_number // 3, 24)   # long, winding arrows
     target_depth = min(4 + level_number, 14)
     long_len = max(4, cols // 3)   # "long" for balancing straight vs. wrapping arrows
     dividers = 1 + level_number // 2   # straight arrows cutting the board, nested deeper and deeper
