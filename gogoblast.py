@@ -293,6 +293,93 @@ def _split_arrows(cols, rows, arrows, rng, frac):
     return arrows
 
 
+def _is_straight(cells):
+    (x0, y0), (x1, y1) = cells[0], cells[-1]
+    return (x0 == x1 or y0 == y1) and len(cells) == abs(x1 - x0) + abs(y1 - y0) + 1
+
+
+def _long_kinds(arrows, long_len):
+    """Count long straight arrows and long wrapping (U shape or more) ones."""
+    straight = wrap = 0
+    for a in arrows:
+        if len(a.cells) < long_len:
+            continue
+        if _is_straight(a.cells):
+            straight += 1
+        elif _winding(a.cells) >= 2:
+            wrap += 1
+    return straight, wrap
+
+
+def _carve_straights(cols, rows, arrows, rng, long_len):
+    """Even out long straight arrows against long wrapping ones: while the
+    wrapping ones outnumber the straight ones, cut a straight stretch of at
+    least `long_len` cells out of some arrow as its own arrow (pointing
+    either way along the stretch). The part after the stretch keeps the
+    old head; the part before it gets a head of its own. Arrows that don't
+    wrap are tried first so spirals are kept where possible. A cut is kept
+    only if it brings the two counts closer and the board stays fully
+    clearable."""
+    def make(cells):
+        (px, py), (hx, hy) = cells[-2], cells[-1]
+        return Arrow(0, cells, (hx - px, hy - py))
+
+    while True:
+        straight, wrap = _long_kinds(arrows, long_len)
+        gap = wrap - straight
+        if gap <= 0:
+            return arrows
+        sources = [a for a in arrows if len(a.cells) > long_len
+                   and not _is_straight(a.cells)]
+        rng.shuffle(sources)
+        sources.sort(key=lambda a: _winding(a.cells) >= 2)
+        changed = False
+        for a in sources:
+            cells = a.cells
+            n = len(cells)
+            # maximal straight runs of cells, as [start, end) index ranges
+            steps = [(b[0] - c[0], b[1] - c[1]) for c, b in zip(cells, cells[1:])]
+            runs, s = [], 0
+            for k in range(1, len(steps) + 1):
+                if k == len(steps) or steps[k] != steps[s]:
+                    if k + 1 - s >= long_len:
+                        runs.append((s, k + 1))
+                    s = k
+            cuts = []
+            for s, e in runs:
+                for i in range(s, e - long_len + 1):
+                    for j in range(i + long_len, e + 1):
+                        if 0 < i < 2 or 0 < n - j < 2:
+                            continue
+                        cuts.append((i, j))
+            rng.shuffle(cuts)
+            for i, j in cuts[:12]:
+                piece, left, right = cells[i:j], cells[:i], cells[j:]
+                if rng.random() < 0.5:
+                    piece = piece[::-1]
+                new_parts = [make(piece)] + ([make(left)] if left else [])
+                old = a.cells
+                if right:
+                    a.cells, a.cells_set = right, set(right)
+                else:
+                    arrows.remove(a)
+                arrows.extend(new_parts)
+                s2, w2 = _long_kinds(arrows, long_len)
+                if abs(w2 - s2) < gap and _is_fully_solvable(cols, rows, arrows):
+                    changed = True
+                    break
+                for p in new_parts:
+                    arrows.remove(p)
+                if right:
+                    a.cells, a.cells_set = old, set(old)
+                else:
+                    arrows.append(a)
+            if changed:
+                break
+        if not changed:
+            return arrows
+
+
 def _free_arrows(cols, rows, arrows):
     """Arrows whose exit is already clear. On a fully packed board these
     are exactly the ones sitting on the edge and pointing straight out."""
@@ -543,11 +630,13 @@ def _dependency_depth(cols, rows, arrows):
     return rounds
 
 
-def _build_board(cols, rows, rng, max_chunk, max_len, free_ratio, max_retries=50):
+def _build_board(cols, rows, rng, max_chunk, max_len, free_ratio, long_len,
+                 max_retries=50):
     """Ring tiling -> grow spirals -> random winding joins -> grow spirals
-    again -> snip short arrows off the non-wrapping ones -> bring the arrows
+    again -> snip short arrows off the non-wrapping ones -> cut long straight
+    arrows out until they match the long wrapping ones -> bring the arrows
     that point straight off the board to `free_ratio` of the total. The result mixes short arrows, long
-    winding ones and spirals, and is re-validated."""
+    straight and winding ones and spirals, and is re-validated."""
     for _ in range(max_retries):
         board = _fill_board(cols, rows, rng, 2, max_chunk, wrap_prob=0.7)
         if board is None:
@@ -557,6 +646,7 @@ def _build_board(cols, rows, rng, max_chunk, max_len, free_ratio, max_retries=50
                               wrap_bias=1.0, wrap_len_bonus=20)
         board = _grow_spirals(cols, rows, board, max_len=40)
         board = _split_arrows(cols, rows, board, rng, frac=0.8)
+        board = _carve_straights(cols, rows, board, rng, long_len)
         board = _raise_free(cols, rows, board, rng, free_ratio)
         board = _reduce_free(cols, rows, board, rng,
                              keep=max(1, round(free_ratio * len(board))))
@@ -574,10 +664,11 @@ def generate_level(level_number, rng, candidates=12):
     max_chunk = max(3, 6 - level_number // 6)   # shorter chunks -> more turns
     max_len = min(12 + level_number // 3, 18)   # long, winding arrows
     target_depth = min(4 + level_number, 14)
+    long_len = max(4, cols // 3)   # "long" for balancing straight vs. wrapping arrows
 
     best, best_gap = None, None
     for _ in range(candidates):
-        board = _build_board(cols, rows, rng, max_chunk, max_len, FREE_RATIO)
+        board = _build_board(cols, rows, rng, max_chunk, max_len, FREE_RATIO, long_len)
         if board is None:
             continue
         gap = abs(_dependency_depth(cols, rows, board) - target_depth)

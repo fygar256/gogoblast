@@ -81,12 +81,14 @@ The steps are:
    Join neighbouring arrows into long, winding ones.
 4. **Cut short arrows**
    Snip 2–4 cells off the tail of arrows that don't wrap around, making short arrows.
-5. **Set the share of arrows that can move at the start**
+5. **Balance long straight and long wrapping arrows**
+   While long wrapping arrows (U shape or more) outnumber long straight ones, cut a straight stretch out of another arrow as a long straight arrow. "Long" means at least a third of the board side (4 cells minimum). Arrows that don't wrap are cut first, so spirals are kept where possible.
+6. **Set the share of arrows that can move at the start**
    Arrows that sit on the edge pointing straight out can be pulled right away. Their share is brought to about 25% of all arrows.
    - To add more: flip an arrow whose tail is on the edge, grow an arrow one cell into the edge, or cut a short piece where a line runs from the edge straight inward.
    - To remove some: join it to a neighbour, flip it, or hand its head cell to a neighbour.
 
-In steps 2–5, every change is checked to make sure the board can still be fully cleared. Changes that would make it unsolvable are undone.
+In steps 2–6, every change is checked to make sure the board can still be fully cleared. Changes that would make it unsolvable are undone.
 
 Finally, several candidate boards built with the same settings are compared. "Dependency depth" is how many layers of arrows have to be pulled before a given arrow can move. The candidate whose depth is closest to the target for the level is picked, so difficulty rises smoothly from level to level.
 
