@@ -75,10 +75,11 @@ The steps are:
 1. **Tile the board in rings**
    Split the board into concentric rings, from the outer edge inward. Cut each ring into arrows of varying length, with heads pointing along the ring. In every ring, one arrow is cut to end exactly on a corner.
    - An arrow's path only runs further along its own ring or through outer rings, so pulling from the outside in always clears the board.
-2. **Divide the board again and again with long straight arrows**
+2. **Divide sections again and again with long straight arrows and frames**
    Lay straight arrows across the board one at a time, splitting it into smaller and smaller rectangles. Each line runs wall to wall across the rectangle it splits, across its longer side, and the arrows it crosses are cut into the pieces left on either side. Usually (80% of the time) the next line goes into one of the two rectangles the last line just made, so the rectangles nest inside one another many levels deep; once those are narrower than 10 cells, or otherwise, the biggest rectangle is split next. The number of lines grows with the level: 1 + level ÷ 2 (rounded down), so 11 at level 20 and 21 at level 40.
+   - Some of them (40% of the time, in sections at least 6 cells each way) are **frames** instead of straight lines: a big arrow that runs round the inside edge of the section, all the way round three sides and most of the fourth, stopping 2–4 cells short of where it began. It curls three quarters of the way round, and the section inside it becomes the next section to divide, so frames end up wrapped round smaller sections, sometimes several deep. The gap always includes the corner just before the frame's tail, so the head's path runs out through the gap rather than into its own tail.
    - A line is kept only if the board can still be fully cleared, reversing stuck arrows if needed; otherwise another position is tried.
-   - The later steps never join, cut or shorten these lines, so the board stays divided.
+   - The later steps never join, cut or shorten these lines and frames, so the board stays divided.
 3. **Grow wrapping arrows**
    For arrows that already curve into a U shape or more, join the neighbouring arrow onto the tail when that makes it wrap further. This produces long spirals.
 4. **Join arrows**

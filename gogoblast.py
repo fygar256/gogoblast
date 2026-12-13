@@ -210,23 +210,49 @@ def _cut_line(arrows, line):
     return out + [divider]
 
 
+def _frame_path(x, y, w, h, rng):
+    """A big arrow running round the inside edge of the rectangle: it
+    starts on the cell after a corner, goes all the way round three sides
+    and most of the fourth, and stops 2-4 cells short of where it began,
+    so it curls three quarters of the way round (and more) with the
+    rectangle's inside enclosed. The gap always takes in the corner just
+    before the start, so the head's exit runs out through the gap rather
+    than into its own tail. None if the fourth side is too short."""
+    ring = [(c + x, r + y) for c, r in _ring_cells(w, h, 0)]
+    if rng.random() < 0.5:
+        ring = ring[::-1]
+    corners = _ring_corners(w, h, 0)
+    corners = {(c + x, r + y) for c, r in corners}
+    k = rng.choice([i for i, c in enumerate(ring) if c in corners])
+    ring = ring[k + 1:] + ring[:k + 1]  # ends on that corner
+    n = len(ring)
+    p = max(i for i, c in enumerate(ring[:-1]) if c in corners)
+    room = n - p - 2  # cells of the fourth side the gap may take, corner included
+    if room < 2:
+        return None
+    return ring[:n - rng.randint(2, min(4, room))]
+
+
 def _add_dividers(cols, rows, arrows, rng, count, min_side=2, tries=8, nest=0.8,
-                  nest_min=10):
-    """Split the board with up to `count` long straight arrows, cut into an
-    already clearable board one at a time (see _cut_line). Each line runs
-    across the whole of the rectangle it splits (wall to wall), across its
-    longer side and pointing either way along it. Usually (chance `nest`)
-    the next line goes into one of the two rectangles the last line just
-    made, so the rectangles nest inside one another many levels deep;
-    otherwise, or once those are narrower than `nest_min` (small rectangles
-    leave no room for arrows to curl), the biggest rectangle is split
-    next. A cut is kept only if the board can still be
-    fully cleared, with stuck arrows reversed if need be (see _untangle).
-    The dividing arrows are marked fixed so the later passes keep them
-    whole and straight; since no other arrow can join across them, the
-    rectangles stay apart."""
+                  nest_min=10, frame_prob=0.4):
+    """Split the board with up to `count` long arrows, cut into an already
+    clearable board one at a time (see _cut_line). Most are straight lines
+    across the whole of a rectangle (wall to wall), across its longer side
+    and pointing either way along it, splitting it in two. Some (chance
+    `frame_prob`, in rectangles at least 6 cells each way) are frames
+    instead: a big arrow curling round the rectangle's inside edge (see
+    _frame_path), leaving the rectangle inside it as the next section.
+    Usually (chance `nest`) the next arrow goes into a section the last
+    one just made, so sections nest inside one another many levels deep
+    and the frames end up wrapped round smaller sections; otherwise, or
+    once those are narrower than `nest_min` (small rectangles leave no
+    room for arrows to curl), the biggest rectangle is split next. A cut
+    is kept only if the board can still be fully cleared, with stuck
+    arrows reversed if need be (see _untangle). The dividing arrows are
+    marked fixed so the later passes keep them whole; since no other arrow
+    can join across them, the sections stay apart."""
     regions = [(0, 0, cols, rows)]
-    focus = []  # the two rectangles made by the last line
+    focus = []  # the sections made by the last arrow
     for _ in range(count):
         order = sorted(regions, key=lambda g: -g[2] * g[3])
         focus = [g for g in focus if min(g[2], g[3]) >= nest_min]
@@ -244,16 +270,21 @@ def _add_dividers(cols, rows, arrows, rng, count, min_side=2, tries=8, nest=0.8,
             if len(axes) == 2 and w != h:
                 axes = ['v' if w > h else 'h']
             for _ in range(tries if axes else 0):
-                if rng.choice(axes) == 'v':
-                    c = rng.randint(x + min_side, x + w - min_side - 1)
-                    line = [(c, r) for r in range(y, y + h)]
-                    parts = [(x, y, c - x, h), (c + 1, y, x + w - c - 1, h)]
-                else:
-                    r = rng.randint(y + min_side, y + h - min_side - 1)
-                    line = [(c, r) for c in range(x, x + w)]
-                    parts = [(x, y, w, r - y), (x, r + 1, w, y + h - r - 1)]
-                if rng.random() < 0.5:
-                    line = line[::-1]
+                line = None
+                if w >= 6 and h >= 6 and rng.random() < frame_prob:
+                    line = _frame_path(x, y, w, h, rng)
+                    parts = [(x + 1, y + 1, w - 2, h - 2)]
+                if line is None:
+                    if rng.choice(axes) == 'v':
+                        c = rng.randint(x + min_side, x + w - min_side - 1)
+                        line = [(c, r) for r in range(y, y + h)]
+                        parts = [(x, y, c - x, h), (c + 1, y, x + w - c - 1, h)]
+                    else:
+                        r = rng.randint(y + min_side, y + h - min_side - 1)
+                        line = [(c, r) for c in range(x, x + w)]
+                        parts = [(x, y, w, r - y), (x, r + 1, w, y + h - r - 1)]
+                    if rng.random() < 0.5:
+                        line = line[::-1]
                 cut = _cut_line(arrows, line)
                 if cut is None:
                     continue
@@ -580,7 +611,7 @@ def _carve_straights(cols, rows, arrows, rng, long_len, share=0.5):
         if gap <= 0:
             return arrows
         sources = [a for a in arrows if len(a.cells) > long_len
-                   and not _is_straight(a.cells)]
+                   and not a.fixed and not _is_straight(a.cells)]
         rng.shuffle(sources)
         sources.sort(key=lambda a: _winding(a.cells) >= 2)
         changed = False
@@ -886,15 +917,14 @@ def _dependency_depth(cols, rows, arrows):
 
 def _build_board(cols, rows, rng, max_chunk, max_len, free_ratio, long_len,
                  dividers, max_retries=50):
-    """Ring tiling -> long straight arrows dividing the board -> grow
-    spirals -> random winding joins -> grow L and U shapes further and
-    curl arrows into U shapes -> snip
-    short arrows off the ones that don't curl -> cut long straight arrows
-    out until they match the long wrapping ones -> curl more arrows into U
-    shapes -> bring the arrows that point straight off the board to
-    `free_ratio` of the total. The result mixes
-    short arrows, long straight and winding ones and spirals, and is
-    re-validated."""
+    """Ring tiling -> long straight arrows and frames dividing the board into
+    nested sections -> grow spirals -> random winding joins -> grow L and U
+    shapes further and curl arrows into U shapes -> snip short arrows off
+    the ones that don't curl -> cut long straight arrows out until they
+    reach half the long wrapping ones -> curl more arrows into U shapes ->
+    bring the arrows that point straight off the board to `free_ratio` of
+    the total. The result mixes short arrows, long straight and winding
+    ones, spirals and frames, and is re-validated."""
     for _ in range(max_retries):
         board = _fill_board(cols, rows, rng, 2, max_chunk, wrap_prob=0.7)
         if board is None:
