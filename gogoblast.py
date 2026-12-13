@@ -2,8 +2,8 @@
 """GOGOBLAST - arrow extraction puzzle.
 
 Rule: Each arrow's head points out of the tangle in one of 4 directions.
-Click an arrowhead whose path to the board edge is clear to pull that
-arrow out, sliding along its own line. Clear every arrow to win the level.
+Click an arrow (head or body) whose path to the board edge is clear to
+pull that arrow out, sliding along its own line. Clear every arrow to win the level.
 """
 
 import math
@@ -734,7 +734,7 @@ class Game:
         for a in self.arrows:
             if a.removed or a.removing:
                 continue
-            if a.head == (c, r):
+            if (c, r) in a.cells_set:
                 if a.extractable:
                     a.removing = True
                     a.remove_t = 0.0
@@ -895,7 +895,7 @@ class Game:
                 self.draw_arrow(self.screen, a, COLOR_ARROW, points)
 
         hint = self.font_small.render(
-            "Click an arrowhead whose path out is clear (a wrong click costs a heart)  |  R: reshuffle  |  Esc: quit",
+            "Click an arrow whose path out is clear (a wrong click costs a heart)  |  R: reshuffle  |  Esc: quit",
             True, COLOR_SUBTEXT)
         self.screen.blit(hint, (MARGIN, WINDOW_H - 28))
 

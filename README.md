@@ -8,7 +8,7 @@ Every cell on the board is covered by an arrow's line. You can only pull out an 
 
 ## How to play
 
-- Click an arrow's **head** to pull it out.
+- Click an arrow to pull it out. Clicking any cell of the arrow, head or body, works the same.
   - If the path from the head straight to the edge of the board is clear, the arrow slides out along its own line.
   - If another arrow is in the way, it won't move. The same goes for an arrow whose own body is in its path.
 - Clear the level by pulling out every arrow.
@@ -17,8 +17,8 @@ Every cell on the board is covered by an arrow's line. You can only pull out an 
 ### Hearts
 
 - Each level starts with 5 hearts (top right).
-- **Clicking the head of an arrow that can't move yet costs one heart.**
-  - Clicking an arrow that can move, an arrow's body, or outside the board doesn't cost anything.
+- **Clicking an arrow that can't move yet costs one heart.**
+  - Clicking an arrow that can move, or outside the board, doesn't cost anything.
 - At 0 hearts it's **GAME OVER**, and you replay the same level on a new board.
   - Your score goes back to what it was when you started that level.
 - Pressing `R` to regenerate the board doesn't refill your hearts.
@@ -40,7 +40,7 @@ Every cell on the board is covered by an arrow's line. You can only pull out an 
 
 | Input | Action |
 |---|---|
-| Left click (on an arrow head) | Pull the arrow out |
+| Left click (on an arrow) | Pull the arrow out |
 | Left click / `SPACE` (after clearing a level) | Next level |
 | Left click / `SPACE` (after GAME OVER) | Replay the same level |
 | Left click / `SPACE` (after winning) | New game from level 1 |
