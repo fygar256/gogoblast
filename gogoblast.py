@@ -380,10 +380,11 @@ def _merge_arrows(cols, rows, arrows, rng, max_len, attempts, wrap_bias=0.0,
     return arrows
 
 
-def _grow_spirals(cols, rows, arrows, max_len):
+def _grow_spirals(cols, rows, arrows, max_len, min_winding=2):
     """Targeted pass after random joining: take arrows that already curl
-    (U shape or more) and keep splicing a tail neighbour onto them as long
-    as that makes them wrap around further, turning C shapes into spirals.
+    (U shape or more; with min_winding=1, L shapes too) and keep splicing a
+    tail neighbour onto them as long as that makes them wrap around
+    further, turning L shapes into U shapes and C shapes into spirals.
     Each join is kept only if the board stays fully clearable."""
     owner = {c: a for a in arrows for c in a.cells}
     improved = True
@@ -393,7 +394,7 @@ def _grow_spirals(cols, rows, arrows, max_len):
             if a not in arrows:
                 continue
             wa = _winding(a.cells)
-            if wa < 2:
+            if wa < min_winding:
                 continue
             tx, ty = a.cells[0]
             options = []
@@ -423,14 +424,98 @@ def _grow_spirals(cols, rows, arrows, max_len):
     return arrows
 
 
+def _curl_arrows(cols, rows, arrows, rng, long_len, max_len):
+    """Bend arrows into U shapes and further by taking cells off a
+    neighbour's end: when the cell next to arrow A's tail is an end of
+    arrow B, that cell moves over to A if it makes A curl around further.
+    B keeps at least two cells (taking its head gives it a new head
+    pointing along its new last segment), so both stay proper arrows;
+    two arrows lying side by side become a hairpin after two moves. A move
+    must raise the two arrows' curl taken together, so cells can't pass
+    back and forth for ever. When that isn't possible, A may instead take
+    in the whole of a neighbouring arrow that doesn't curl, if that bends
+    A into a U shape or more (up to `max_len` + 10 cells). Long
+    straight arrows (and the dividing lines) are left alone, on both
+    sides. Each move is kept only if the board stays fully clearable."""
+    def locked(a):
+        return a.fixed or (len(a.cells) >= long_len and _is_straight(a.cells))
+
+    owner = {c: a for a in arrows for c in a.cells}
+    improved = True
+    while improved:
+        improved = False
+        order = list(arrows)
+        rng.shuffle(order)
+        for a in order:
+            if a not in arrows or locked(a) or len(a.cells) >= max_len:
+                continue
+            wa = _winding(a.cells)
+            tx, ty = a.cells[0]
+            options = []
+            for dx, dy in DIR4:
+                n = (tx + dx, ty + dy)
+                b = owner.get(n)
+                if b is None or b is a or locked(b) or len(b.cells) < 3:
+                    continue
+                if b.cells[0] == n:
+                    rest = b.cells[1:]
+                elif b.cells[-1] == n:
+                    rest = b.cells[:-1]
+                else:
+                    continue
+                grown = [n] + a.cells
+                w = _winding(grown)
+                if w + _winding(rest) > wa + _winding(b.cells):
+                    options.append((w, b, grown, rest))
+            if not options and wa < 2:
+                for dx, dy in DIR4:
+                    n = (tx + dx, ty + dy)
+                    b = owner.get(n)
+                    if (b is None or b is a or locked(b) or _winding(b.cells) >= 2
+                            or len(a.cells) + len(b.cells) > max_len + 10):
+                        continue
+                    if b.cells[-1] == n:
+                        joined = b.cells + a.cells
+                    elif b.cells[0] == n:
+                        joined = b.cells[::-1] + a.cells
+                    else:
+                        continue
+                    if _winding(joined) >= 2:
+                        options.append((_winding(joined), b, joined, None))
+            for w, b, grown, rest in sorted(options, key=lambda o: -o[0]):
+                if rest is None:
+                    old_a = a.cells
+                    a.cells, a.cells_set = grown, set(grown)
+                    arrows.remove(b)
+                    if _is_fully_solvable(cols, rows, arrows):
+                        for c in b.cells:
+                            owner[c] = a
+                        improved = True
+                        break
+                    a.cells, a.cells_set = old_a, set(old_a)
+                    arrows.append(b)
+                    continue
+                old_a, old_b, old_dir = a.cells, b.cells, b.direction
+                a.cells, a.cells_set = grown, set(grown)
+                (px, py), (hx, hy) = rest[-2], rest[-1]
+                b.cells, b.cells_set, b.direction = rest, set(rest), (hx - px, hy - py)
+                if _is_fully_solvable(cols, rows, arrows):
+                    owner[grown[0]] = a
+                    improved = True
+                    break
+                a.cells, a.cells_set = old_a, set(old_a)
+                b.cells, b.cells_set, b.direction = old_b, set(old_b), old_dir
+    return arrows
+
+
 def _split_arrows(cols, rows, arrows, rng, frac):
     """Make short arrows by snipping a 2-4 cell piece off the tail of arrows
-    that don't wrap around (spirals are left intact). The piece becomes its
+    that don't curl into a U shape (U shapes and spirals are left intact). The piece becomes its
     own arrow pointing along its last segment, so it has a shaft by
     construction; the rest keeps the original head and shaft. A split is
     kept only if the board can still be fully cleared."""
     for a in list(arrows):
-        if a.fixed or len(a.cells) < 6 or _winding(a.cells) >= 3 or rng.random() >= frac:
+        if a.fixed or len(a.cells) < 6 or _winding(a.cells) >= 2 or rng.random() >= frac:
             continue
         k = rng.randint(2, min(4, len(a.cells) - 2))
         piece, rest = a.cells[:k], a.cells[k:]
@@ -788,11 +873,12 @@ def _dependency_depth(cols, rows, arrows):
 
 def _build_board(cols, rows, rng, max_chunk, max_len, free_ratio, long_len,
                  dividers, max_retries=50):
-    """Long straight arrows dividing the board -> ring tiling of each part
-    -> grow spirals -> random winding joins -> grow spirals again -> snip
-    short arrows off the non-wrapping ones -> cut long straight arrows out
-    until they match the long wrapping ones -> bring the arrows that point
-    straight off the board to `free_ratio` of the total. The result mixes
+    """Ring tiling -> long straight arrows dividing the board -> grow
+    spirals -> random winding joins -> grow L and U shapes further -> snip
+    short arrows off the ones that don't curl -> cut long straight arrows
+    out until they match the long wrapping ones -> curl more arrows into U
+    shapes -> bring the arrows that point straight off the board to
+    `free_ratio` of the total. The result mixes
     short arrows, long straight and winding ones and spirals, and is
     re-validated."""
     for _ in range(max_retries):
@@ -801,11 +887,13 @@ def _build_board(cols, rows, rng, max_chunk, max_len, free_ratio, long_len,
             continue
         board = _add_dividers(cols, rows, board, rng, dividers)
         board = _grow_spirals(cols, rows, board, max_len=40)
-        board = _merge_arrows(cols, rows, board, rng, max_len, attempts=300,
+        board = _merge_arrows(cols, rows, board, rng, max_len,
+                              attempts=max(300, 2 * cols * rows),
                               wrap_bias=1.0, wrap_len_bonus=20)
-        board = _grow_spirals(cols, rows, board, max_len=40)
+        board = _grow_spirals(cols, rows, board, max_len=40, min_winding=1)
         board = _split_arrows(cols, rows, board, rng, frac=0.8)
         board = _carve_straights(cols, rows, board, rng, long_len)
+        board = _curl_arrows(cols, rows, board, rng, long_len, max_len)
         board = _raise_free(cols, rows, board, rng, free_ratio)
         board = _reduce_free(cols, rows, board, rng,
                              keep=max(1, round(free_ratio * len(board))))

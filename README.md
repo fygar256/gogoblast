@@ -82,17 +82,19 @@ The steps are:
 3. **Grow wrapping arrows**
    For arrows that already curve into a U shape or more, join the neighbouring arrow onto the tail when that makes it wrap further. This produces long spirals.
 4. **Join arrows**
-   Join neighbouring arrows into long, winding ones.
+   Join neighbouring arrows into long, winding ones (more joins on bigger boards). Then L-shaped arrows are grown on their tails into U shapes, and U shapes into spirals.
 5. **Cut short arrows**
-   Snip 2–4 cells off the tail of arrows that don't wrap around, making short arrows.
+   Snip 2–4 cells off the tail of arrows that don't curl into a U shape, making short arrows. U shapes and spirals are left whole.
 6. **Balance long straight and long wrapping arrows**
    While long wrapping arrows (U shape or more) outnumber long straight ones, cut a straight stretch out of another arrow as a long straight arrow. "Long" means at least a third of the board side (4 cells minimum). Arrows that don't wrap are cut first, so spirals are kept where possible.
-7. **Set the share of arrows that can move at the start**
+7. **Curl more arrows around**
+   Arrows that aren't long and straight are bent into U shapes and further: an arrow takes over the end cell of a neighbour lying next to its tail when that makes it curl further (and the two arrows curl more in total), or swallows a whole neighbour that doesn't curl when that turns it into a U shape. Two arrows lying side by side can become a hairpin this way.
+8. **Set the share of arrows that can move at the start**
    Arrows that sit on the edge pointing straight out can be pulled right away. Their share is brought to about 25% of all arrows.
    - To add more: flip an arrow whose tail is on the edge, grow an arrow one cell into the edge, or cut a short piece where a line runs from the edge straight inward.
    - To remove some: join it to a neighbour, flip it, or hand its head cell to a neighbour.
 
-In steps 3–7, every change is checked to make sure the board can still be fully cleared. Changes that would make it unsolvable are undone.
+In steps 3–8, every change is checked to make sure the board can still be fully cleared. Changes that would make it unsolvable are undone.
 
 Finally, several candidate boards built with the same settings are compared. "Dependency depth" is how many layers of arrows have to be pulled before a given arrow can move. The candidate whose depth is closest to the target for the level is picked, so difficulty rises smoothly from level to level.
 
